@@ -36,22 +36,48 @@ fn remove_filler_words(text: &str) -> String {
     tidy_punctuation(&out.join(" "))
 }
 
-/// Collapse duplicated punctuation (e.g. `, ,`) left behind by filler removal.
+/// Collapse duplicated punctuation (e.g. `, ,`) left behind by filler removal,
+/// while preserving intentional ellipses (`...`) and mixed `?!` / `!?`.
 fn tidy_punctuation(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut prev_was_punct = false;
+    let mut prev_punct: Option<char> = None;
+    let mut saw_space_since_punct = false;
+    let mut dot_run = 0usize;
 
     for ch in text.chars() {
         let is_punct = matches!(ch, ',' | '.' | '!' | '?');
         if is_punct {
-            if prev_was_punct {
+            if ch == '.' && prev_punct == Some('.') && !saw_space_since_punct && dot_run < 3 {
+                dot_run += 1;
+                out.push(ch);
                 continue;
             }
-            prev_was_punct = true;
-        } else if !ch.is_whitespace() {
-            prev_was_punct = false;
+            if matches!((prev_punct, ch), (Some('?'), '!') | (Some('!'), '?'))
+                && !saw_space_since_punct
+            {
+                prev_punct = Some(ch);
+                dot_run = 0;
+                out.push(ch);
+                continue;
+            }
+            if prev_punct.is_some() {
+                continue;
+            }
+            prev_punct = Some(ch);
+            saw_space_since_punct = false;
+            dot_run = usize::from(ch == '.');
+            out.push(ch);
+        } else if ch.is_whitespace() {
+            if prev_punct.is_some() {
+                saw_space_since_punct = true;
+            }
+            out.push(ch);
+        } else {
+            prev_punct = None;
+            saw_space_since_punct = false;
+            dot_run = 0;
+            out.push(ch);
         }
-        out.push(ch);
     }
 
     let trimmed = out.trim_start_matches([',', '.', ' ']);
@@ -100,5 +126,30 @@ mod tests {
     #[test]
     fn formats_whitespace_and_case() {
         assert_eq!(finish_transcript("  hello   world  ", false, true), "Hello world");
+    }
+
+    #[test]
+    fn preserves_ellipsis_and_mixed_punctuation() {
+        assert_eq!(
+            finish_transcript("Wait... um, really?!", true, true),
+            "Wait... really?!"
+        );
+    }
+
+    #[test]
+    fn filler_only_transcript_becomes_empty() {
+        assert_eq!(finish_transcript("um, uh.", true, true), "");
+    }
+
+    #[test]
+    fn preserves_malayalam_unicode_and_bilingual_text() {
+        assert_eq!(
+            finish_transcript("  നമസ്കാരം, എങ്ങനെയുണ്ട്?  ", true, true),
+            "നമസ്കാരം, എങ്ങനെയുണ്ട്?"
+        );
+        assert_eq!(
+            finish_transcript("um ഇന്നത്തെ meeting 5 PM ആണ്", true, true),
+            "ഇന്നത്തെ meeting 5 PM ആണ്"
+        );
     }
 }

@@ -7,7 +7,11 @@ use crate::settings::Settings;
 use reqwest::blocking::multipart::{Form, Part};
 use reqwest::blocking::Client;
 use serde::Deserialize;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
+static LAST_WARMED: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
 
 #[derive(Debug, Deserialize)]
 struct TranscriptionResponse {
@@ -31,7 +35,9 @@ impl std::fmt::Display for TranscribeError {
             Self::Network(e) => write!(f, "network error: {e}"),
             Self::Unauthorized => write!(f, "invalid API key — check it in settings"),
             Self::BadRequest(e) => write!(f, "the request was rejected: {e}"),
-            Self::NotFound(e) => write!(f, "endpoint or model not found — check the base URL and model name ({e})"),
+            Self::NotFound(e) => {
+                write!(f, "endpoint or model not found — check the base URL and model name ({e})")
+            }
             Self::Server(code, e) => write!(f, "server error {code}: {e}"),
             Self::Empty => write!(f, "the server returned an empty transcript"),
         }
@@ -40,16 +46,66 @@ impl std::fmt::Display for TranscribeError {
 
 impl std::error::Error for TranscribeError {}
 
-fn http_client() -> Client {
-    Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()
-        .unwrap_or_else(|_| Client::new())
+fn http_client() -> &'static Client {
+    HTTP_CLIENT.get_or_init(|| {
+        Client::builder()
+            .timeout(Duration::from_secs(120))
+            .tcp_nodelay(true)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .build()
+            .unwrap_or_else(|_| Client::new())
+    })
+}
+
+/// Pre-warm DNS + TCP + TLS for the configured endpoint on a background thread
+/// while the user is still speaking, shaving 200-600ms off cold requests.
+pub fn prewarm_connection(settings: &Settings) {
+    let base = settings.normalized_base_url();
+    if validate_base_url(&base).is_err() {
+        return;
+    }
+
+    let slot = LAST_WARMED.get_or_init(|| Mutex::new(None));
+    let should_warm = {
+        let Ok(mut guard) = slot.lock() else {
+            return;
+        };
+        let fresh = guard
+            .as_ref()
+            .is_some_and(|(u, t)| *u == base && t.elapsed() < Duration::from_secs(25));
+        if fresh {
+            false
+        } else {
+            *guard = Some((base.clone(), Instant::now()));
+            true
+        }
+    };
+
+    if !should_warm {
+        return;
+    }
+
+    std::thread::spawn(move || {
+        let _ = http_client()
+            .head(&base)
+            .timeout(Duration::from_secs(5))
+            .send();
+    });
+}
+
+fn validate_base_url(base_url: &str) -> Result<(), String> {
+    if base_url.starts_with("http://") || base_url.starts_with("https://") {
+        Ok(())
+    } else {
+        Err("base URL must start with http:// or https://".into())
+    }
 }
 
 /// Blocking helper for use on the network thread.
 pub fn transcribe_blocking(settings: &Settings, wav: Vec<u8>) -> Result<String, TranscribeError> {
-    let url = format!("{}/audio/transcriptions", settings.normalized_base_url());
+    let base = settings.normalized_base_url();
+    validate_base_url(&base).map_err(TranscribeError::BadRequest)?;
+    let url = format!("{base}/audio/transcriptions");
 
     let audio = Part::bytes(wav)
         .file_name("dictation.wav")
@@ -59,7 +115,8 @@ pub fn transcribe_blocking(settings: &Settings, wav: Vec<u8>) -> Result<String, 
     let mut form = Form::new()
         .part("file", audio)
         .text("model", settings.model.trim().to_string())
-        .text("response_format", "json");
+        .text("response_format", "json")
+        .text("temperature", "0");
 
     if !settings.language.trim().is_empty() {
         form = form.text("language", settings.language.trim().to_string());
@@ -74,7 +131,9 @@ pub fn transcribe_blocking(settings: &Settings, wav: Vec<u8>) -> Result<String, 
         request = request.bearer_auth(settings.api_key.trim());
     }
 
-    let response = request.send().map_err(|e| TranscribeError::Network(e.to_string()))?;
+    let response = request
+        .send()
+        .map_err(|e| TranscribeError::Network(e.to_string()))?;
     let status = response.status();
 
     let body = response
@@ -93,7 +152,9 @@ pub fn transcribe_blocking(settings: &Settings, wav: Vec<u8>) -> Result<String, 
 
     let text = serde_json::from_str::<TranscriptionResponse>(&body)
         .map(|r| r.text)
-        .map_err(|_| TranscribeError::BadRequest(format!("unexpected response: {}", truncate(&body, 200))))?;
+        .map_err(|_| {
+            TranscribeError::BadRequest(format!("unexpected response: {}", truncate(&body, 200)))
+        })?;
 
     let text = text.trim().to_string();
     if text.is_empty() {
@@ -102,7 +163,18 @@ pub fn transcribe_blocking(settings: &Settings, wav: Vec<u8>) -> Result<String, 
     Ok(text)
 }
 
+fn is_speech_model(id: &str) -> bool {
+    let lower = id.to_ascii_lowercase();
+    lower.contains("whisper")
+        || lower.contains("transcribe")
+        || lower.contains("stt")
+        || lower.contains("asr")
+        || lower.contains("speech")
+        || lower.contains("audio")
+}
+
 /// List models from the endpoint so the settings page can offer a dropdown.
+/// Speech/transcription models are prioritized at the top.
 pub fn list_models_blocking(settings: &Settings) -> Result<Vec<String>, String> {
     #[derive(Deserialize)]
     struct ModelEntry {
@@ -113,14 +185,18 @@ pub fn list_models_blocking(settings: &Settings) -> Result<Vec<String>, String> 
         data: Vec<ModelEntry>,
     }
 
-    let url = format!("{}/models", settings.normalized_base_url());
+    let base = settings.normalized_base_url();
+    validate_base_url(&base)?;
+    let url = format!("{base}/models");
     let client = http_client();
     let mut request = client.get(&url);
     if !settings.api_key.trim().is_empty() {
         request = request.bearer_auth(settings.api_key.trim());
     }
 
-    let response = request.send().map_err(|e| format!("network error: {e}"))?;
+    let response = request
+        .send()
+        .map_err(|e| format!("network error: {e}"))?;
     let status = response.status();
     let body = response.text().map_err(|e| e.to_string())?;
 
@@ -137,7 +213,12 @@ pub fn list_models_blocking(settings: &Settings) -> Result<Vec<String>, String> 
         .into_iter()
         .map(|m| m.id)
         .collect();
-    ids.sort();
+    ids.sort_by(|a, b| {
+        let a_stt = is_speech_model(a);
+        let b_stt = is_speech_model(b);
+        b_stt.cmp(&a_stt).then_with(|| a.cmp(b))
+    });
+    ids.dedup();
     Ok(ids)
 }
 
@@ -169,5 +250,33 @@ fn truncate(s: &str, max: usize) -> String {
         s.to_string()
     } else {
         s.chars().take(max).collect::<String>() + "…"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_openai_error_messages() {
+        assert_eq!(
+            extract_error(r#"{"error":{"message":"invalid model"}}"#),
+            "invalid model"
+        );
+        assert_eq!(extract_error(r#"{"error":"bad key"}"#), "bad key");
+    }
+
+    #[test]
+    fn recognizes_speech_models() {
+        assert!(is_speech_model("openai/whisper-large-v3-turbo"));
+        assert!(is_speech_model("gpt-4o-mini-transcribe"));
+        assert!(!is_speech_model("gpt-4o"));
+    }
+
+    #[test]
+    fn validates_base_url_scheme() {
+        assert!(validate_base_url("https://api.openai.com/v1").is_ok());
+        assert!(validate_base_url("http://localhost:8000/v1").is_ok());
+        assert!(validate_base_url("api.openai.com/v1").is_err());
     }
 }

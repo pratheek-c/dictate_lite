@@ -802,9 +802,7 @@ name = "dictate_lite"
 version = "0.1.0"
 dependencies = [
  "arboard",
- "base64 0.22.1",
  "cpal",
- "crossbeam-channel",
  "dioxus",
  "dirs",
  "futures-channel",
@@ -816,7 +814,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "windows 0.61.3",
- "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4106,9 +4103,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.47"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ac0e747c10d93d873fd4c50b26ef47ad92d1bfb48f6922003bb514070f6e88c"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "once_cell",
  "ring",

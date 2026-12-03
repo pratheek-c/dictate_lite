@@ -97,14 +97,20 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    /// Persist settings to disk, creating the config directory if needed.
+    /// Persist settings to disk atomically, creating the config directory if needed.
     pub fn save(&self) -> Result<(), String> {
         let path = Self::path().ok_or("could not resolve a config directory")?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let raw = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(&path, raw).map_err(|e| e.to_string())
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, &raw).map_err(|e| e.to_string())?;
+        if std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            std::fs::write(&path, raw).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 }
 
@@ -122,16 +128,20 @@ mod tests {
 
     #[test]
     fn base_url_is_normalised() {
-        let mut s = Settings::default();
-        s.base_url = "  https://example.com/v1///  ".into();
+        let s = Settings {
+            base_url: "  https://example.com/v1///  ".into(),
+            ..Default::default()
+        };
         assert_eq!(s.normalized_base_url(), "https://example.com/v1");
     }
 
     #[test]
     fn json_round_trips_and_tolerates_missing_fields() {
-        let mut s = Settings::default();
-        s.api_key = "sk-test".into();
-        s.hotkey_mode = HotkeyMode::Hold;
+        let s = Settings {
+            api_key: "sk-test".into(),
+            hotkey_mode: HotkeyMode::Hold,
+            ..Default::default()
+        };
         let raw = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&raw).unwrap();
         assert_eq!(back, s);

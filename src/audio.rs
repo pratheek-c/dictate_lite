@@ -5,7 +5,7 @@
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Target sample rate that every OpenAI-compatible transcription endpoint accepts.
@@ -17,13 +17,16 @@ pub struct Recorder {
     buffer: Arc<Mutex<Vec<f32>>>,
     sample_rate: u32,
     overflow: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
     /// Guard so we can tell the user a mic ran away.
     max_samples: usize,
 }
 
 impl Recorder {
     /// Open the default input device. Returns a readable error on failure.
-    pub fn start() -> Result<Self, String> {
+    pub fn start(level: Arc<AtomicU32>) -> Result<Self, String> {
+        level.store(0.0f32.to_bits(), Ordering::Relaxed);
+
         let host = cpal::default_host();
         let device = host
             .default_input_device()
@@ -40,42 +43,118 @@ impl Recorder {
         let buffer = Arc::new(Mutex::new(Vec::with_capacity(
             (sample_rate as usize) * 4,
         )));
-        // 10 minutes at the source rate is far beyond any sane dictation.
-        let max_samples = (sample_rate as usize) * channels * 60 * 10;
+        // 10 minutes of downmixed mono audio at the source rate is far beyond any sane dictation.
+        let max_samples = (sample_rate as usize) * 60 * 10;
         let overflow = Arc::new(AtomicBool::new(false));
 
         let err_fn = |err| eprintln!("[dictate_lite] audio stream error: {err}");
 
         let stream = match sample_format {
-            SampleFormat::F32 => {
-                Self::build::<f32>(&device, &config, channels, buffer.clone(), overflow.clone(), max_samples, err_fn)
-            }
-            SampleFormat::I16 => {
-                Self::build::<i16>(&device, &config, channels, buffer.clone(), overflow.clone(), max_samples, err_fn)
-            }
-            SampleFormat::U16 => {
-                Self::build::<u16>(&device, &config, channels, buffer.clone(), overflow.clone(), max_samples, err_fn)
-            }
+            SampleFormat::F32 => Self::build::<f32>(
+                &device,
+                &config,
+                channels,
+                buffer.clone(),
+                overflow.clone(),
+                level.clone(),
+                max_samples,
+                err_fn,
+            ),
+            SampleFormat::I16 => Self::build::<i16>(
+                &device,
+                &config,
+                channels,
+                buffer.clone(),
+                overflow.clone(),
+                level.clone(),
+                max_samples,
+                err_fn,
+            ),
+            SampleFormat::U16 => Self::build::<u16>(
+                &device,
+                &config,
+                channels,
+                buffer.clone(),
+                overflow.clone(),
+                level.clone(),
+                max_samples,
+                err_fn,
+            ),
+            SampleFormat::I8 => Self::build::<i8>(
+                &device,
+                &config,
+                channels,
+                buffer.clone(),
+                overflow.clone(),
+                level.clone(),
+                max_samples,
+                err_fn,
+            ),
+            SampleFormat::U8 => Self::build::<u8>(
+                &device,
+                &config,
+                channels,
+                buffer.clone(),
+                overflow.clone(),
+                level.clone(),
+                max_samples,
+                err_fn,
+            ),
+            SampleFormat::I32 => Self::build::<i32>(
+                &device,
+                &config,
+                channels,
+                buffer.clone(),
+                overflow.clone(),
+                level.clone(),
+                max_samples,
+                err_fn,
+            ),
+            SampleFormat::U32 => Self::build::<u32>(
+                &device,
+                &config,
+                channels,
+                buffer.clone(),
+                overflow.clone(),
+                level.clone(),
+                max_samples,
+                err_fn,
+            ),
+            SampleFormat::F64 => Self::build::<f64>(
+                &device,
+                &config,
+                channels,
+                buffer.clone(),
+                overflow.clone(),
+                level.clone(),
+                max_samples,
+                err_fn,
+            ),
             other => return Err(format!("unsupported microphone sample format: {other:?}")),
         }?;
 
-        stream.play().map_err(|e| format!("could not start microphone: {e}"))?;
+        stream
+            .play()
+            .map_err(|e| format!("could not start microphone: {e}"))?;
 
         Ok(Self {
             _stream: stream,
             buffer,
             sample_rate,
             overflow,
+            level,
             max_samples,
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build<T>(
         device: &cpal::Device,
         config: &StreamConfig,
         channels: usize,
         buffer: Arc<Mutex<Vec<f32>>>,
         overflow: Arc<AtomicBool>,
+        level: Arc<AtomicU32>,
         max_samples: usize,
         err_fn: impl FnMut(cpal::StreamError) + Send + 'static,
     ) -> Result<cpal::Stream, String>
@@ -83,6 +162,7 @@ impl Recorder {
         T: cpal::SizedSample,
         f32: cpal::FromSample<T>,
     {
+        let channels = channels.max(1);
         device
             .build_input_stream(
                 config,
@@ -98,16 +178,39 @@ impl Recorder {
                         overflow.store(true, Ordering::Relaxed);
                         return;
                     }
-                    // Down-mix to mono to cut memory and bandwidth in half.
-                    buf.extend(
-                        data.chunks(channels)
-                            .map(|frame| frame.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / channels as f32),
-                    );
+                    // Down-mix to mono to cut memory and bandwidth in half while computing RMS level.
+                    let mut sum_sq = 0.0f32;
+                    let mut frames = 0usize;
+                    for frame in data.chunks(channels) {
+                        let mono = frame.iter().map(|s| s.to_sample::<f32>()).sum::<f32>()
+                            / channels as f32;
+                        sum_sq += mono * mono;
+                        frames += 1;
+                        buf.push(mono);
+                    }
+                    if frames > 0 {
+                        let rms = (sum_sq / frames as f32).sqrt();
+                        // Boost conversational mic levels (~0.02..0.25 RMS) into a responsive 0..1 curve.
+                        let normalized = (rms * 5.5).sqrt().clamp(0.0, 1.0);
+                        let prev = f32::from_bits(level.load(Ordering::Relaxed));
+                        let smoothed = if normalized > prev {
+                            prev * 0.35 + normalized * 0.65
+                        } else {
+                            prev * 0.72 + normalized * 0.28
+                        };
+                        level.store(smoothed.to_bits(), Ordering::Relaxed);
+                    }
                 },
                 err_fn,
                 None,
             )
             .map_err(|e| format!("could not open microphone: {e}"))
+    }
+
+    /// Discard the recording and release the microphone.
+    pub fn cancel(self) {
+        self.level.store(0.0f32.to_bits(), Ordering::Relaxed);
+        drop(self._stream);
     }
 
     /// Stop capturing and return a 16 kHz mono WAV file (in memory).
@@ -119,13 +222,18 @@ impl Recorder {
                 buffer,
                 sample_rate,
                 overflow,
+                level,
                 max_samples,
             } = self;
+            level.store(0.0f32.to_bits(), Ordering::Relaxed);
             drop(_stream);
             (buffer, sample_rate, overflow, max_samples)
         };
 
-        let samples = buffer.lock().map(|b| b.clone()).unwrap_or_default();
+        let samples = buffer
+            .lock()
+            .map(|mut b| std::mem::take(&mut *b))
+            .unwrap_or_default();
 
         if overflow.load(Ordering::Relaxed) || samples.len() >= max_samples {
             return Err("recording was too long (over 10 minutes) and was discarded".into());
@@ -134,9 +242,26 @@ impl Recorder {
             return Err("recording was too short — hold the key a moment longer".into());
         }
 
-        let resampled = resample_linear(&samples, sample_rate, TARGET_RATE);
+        let trimmed = trim_silence(&samples, sample_rate);
+        let resampled = resample_linear(trimmed, sample_rate, TARGET_RATE);
         Ok(encode_wav_16(&resampled, TARGET_RATE))
     }
+}
+
+/// Trim leading and trailing dead air while keeping a 150ms safety pad so speech
+/// onsets and endings are never clipped. Reduces upload size and avoids Whisper
+/// hallucinations on silence.
+fn trim_silence(samples: &[f32], sample_rate: u32) -> &[f32] {
+    const THRESHOLD: f32 = 0.008;
+    let first = samples.iter().position(|s| s.abs() >= THRESHOLD);
+    let last = samples.iter().rposition(|s| s.abs() >= THRESHOLD);
+    let (Some(start), Some(end)) = (first, last) else {
+        return samples;
+    };
+    let pad = (sample_rate as usize * 15) / 100; // 150ms
+    let lo = start.saturating_sub(pad);
+    let hi = (end + 1 + pad).min(samples.len());
+    &samples[lo..hi]
 }
 
 /// Linear-interpolation resampler. Good enough for speech at 16 kHz and very cheap.
@@ -178,8 +303,40 @@ fn encode_wav_16(samples: &[f32], rate: u32) -> Vec<u8> {
     out.extend_from_slice(&(data_len as u32).to_le_bytes());
 
     for s in samples {
-        let v = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+        let v = (s.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16;
         out.extend_from_slice(&v.to_le_bytes());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resample_preserves_length_proportion() {
+        let input = vec![0.5f32; 48_000];
+        let out = resample_linear(&input, 48_000, TARGET_RATE);
+        assert_eq!(out.len(), TARGET_RATE as usize);
+        assert!((out[0] - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn wav_header_matches_pcm_mono_format() {
+        let wav = encode_wav_16(&[0.0, 1.0, -1.0], TARGET_RATE);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(wav.len(), 44 + 6);
+    }
+
+    #[test]
+    fn silence_trimming_drops_long_dead_air() {
+        let mut audio = vec![0.0f32; 16_000]; // 1s silence
+        audio.extend(vec![0.2f32; 8_000]); // 0.5s speech
+        audio.extend(vec![0.0f32; 16_000]); // 1s silence
+        let trimmed = trim_silence(&audio, 16_000);
+        // 0.5s speech + 0.15s head pad + 0.15s tail pad = 0.8s (12_800 samples)
+        assert_eq!(trimmed.len(), 12_800);
+    }
 }

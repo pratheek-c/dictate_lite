@@ -12,11 +12,13 @@ use crate::audio::Recorder;
 use crate::format::finish_transcript;
 use crate::inject;
 use crate::settings::{HotkeyMode, Settings};
-use crate::transcribe::{list_models_blocking, transcribe_blocking};
+use crate::transcribe::{list_models_blocking, prewarm_connection, transcribe_blocking};
 use global_hotkey::HotKeyState;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Instant;
 
 /// Snapshot of the engine state, used to render the overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +38,7 @@ pub enum Status {
 pub enum EngineEvent {
     Status(Status),
     /// A finished, cleaned transcript ready to show and inject.
-    Transcript(String),
+    Transcript { text: String, elapsed_ms: u64 },
     /// Something went wrong; the string is user-facing.
     Error(String),
     /// Models fetched from the endpoint.
@@ -56,14 +58,17 @@ pub enum Command {
     StartRecording,
     /// Push-to-talk: stop and transcribe.
     StopRecording,
+    /// Abort an in-progress recording without transcribing.
+    Cancel,
     /// Fetch the model list using the current settings.
     FetchModels,
 }
 
-/// Public handle the UI holds. Cheap to clone (Sender).
+/// Public handle the UI holds. Cheap to clone (Sender + atomic level meter).
 #[derive(Clone)]
 pub struct EngineHandle {
     tx: Sender<Command>,
+    audio_level: Arc<AtomicU32>,
 }
 
 impl PartialEq for EngineHandle {
@@ -78,6 +83,16 @@ impl EngineHandle {
     pub fn send(&self, cmd: Command) {
         let _ = self.tx.send(cmd);
     }
+
+    /// Current normalized microphone RMS level (`0.0..=1.0`).
+    pub fn audio_level(&self) -> f32 {
+        f32::from_bits(self.audio_level.load(Ordering::Relaxed))
+    }
+
+    /// Raw atomic cell so the floating overlay can read live audio level directly.
+    pub fn audio_level_cell(&self) -> Arc<AtomicU32> {
+        self.audio_level.clone()
+    }
 }
 
 /// What is currently held in the "active" slot while dictation is in progress.
@@ -91,8 +106,12 @@ pub fn start(initial: Settings) -> (EngineHandle, Receiver<EngineEvent>) {
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (evt_tx, evt_rx) = mpsc::channel();
 
-    let handle = EngineHandle { tx: cmd_tx };
-    let shared = Arc::new(Shared::new(initial));
+    let audio_level = Arc::new(AtomicU32::new(0.0f32.to_bits()));
+    let handle = EngineHandle {
+        tx: cmd_tx,
+        audio_level: audio_level.clone(),
+    };
+    let shared = Arc::new(Shared::new(initial, audio_level));
 
     // Worker owns the recorder and the blocking API calls.
     {
@@ -127,57 +146,76 @@ pub fn command_for_hotkey(mode: HotkeyMode, state: HotKeyState) -> Option<Comman
 struct Shared {
     settings: Mutex<Settings>,
     active: Mutex<Option<Active>>,
+    audio_level: Arc<AtomicU32>,
 }
 
 impl Shared {
-    fn new(settings: Settings) -> Self {
+    fn new(settings: Settings, audio_level: Arc<AtomicU32>) -> Self {
         Self {
             settings: Mutex::new(settings),
             active: Mutex::new(None),
+            audio_level,
         }
     }
 }
 
 /// Worker thread: serializes recording and transcription.
 fn worker_loop(shared: Arc<Shared>, cmd_rx: Receiver<Command>, evt_tx: Sender<EngineEvent>) {
-    for cmd in cmd_rx.iter() {
+    while let Ok(cmd) = cmd_rx.recv() {
         match cmd {
             Command::Toggle => {
-                let recording = matches!(*shared.active.lock().unwrap(), Some(Active::Recording(_)));
+                let recording = shared
+                    .active
+                    .lock()
+                    .map(|a| matches!(*a, Some(Active::Recording(_))))
+                    .unwrap_or(false);
                 if recording {
-                    stop_and_transcribe(&shared, &evt_tx);
+                    stop_and_transcribe(&shared, &cmd_rx, &evt_tx);
                 } else {
                     start_recording(&shared, &evt_tx);
                 }
             }
             Command::StartRecording => start_recording(&shared, &evt_tx),
-            Command::StopRecording => stop_and_transcribe(&shared, &evt_tx),
+            Command::StopRecording => stop_and_transcribe(&shared, &cmd_rx, &evt_tx),
+            Command::Cancel => cancel_recording(&shared, &evt_tx),
             Command::Update(new) => {
                 if let Ok(mut s) = shared.settings.lock() {
                     *s = new;
                 }
             }
-            Command::FetchModels => {
-                let settings = match shared.settings.lock() {
-                    Ok(s) => s.clone(),
-                    Err(_) => continue,
-                };
-                let evt_tx = evt_tx.clone();
-                thread::spawn(move || match list_models_blocking(&settings) {
-                    Ok(models) => {
-                        let _ = evt_tx.send(EngineEvent::Models(models));
-                    }
-                    Err(e) => {
-                        let _ = evt_tx.send(EngineEvent::ModelsError(e));
-                    }
-                });
-            }
-
+            Command::FetchModels => spawn_fetch_models(&shared, &evt_tx),
         }
     }
 }
 
+fn spawn_fetch_models(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
+    let settings = match shared.settings.lock() {
+        Ok(s) => s.clone(),
+        Err(_) => return,
+    };
+    let evt_tx = evt_tx.clone();
+    thread::spawn(move || match list_models_blocking(&settings) {
+        Ok(models) => {
+            let _ = evt_tx.send(EngineEvent::Models(models));
+        }
+        Err(e) => {
+            let _ = evt_tx.send(EngineEvent::ModelsError(e));
+        }
+    });
+}
+
 fn start_recording(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
+    let settings = match shared.settings.lock() {
+        Ok(s) => s.clone(),
+        Err(_) => return,
+    };
+    if !settings.is_configured() {
+        let _ = evt_tx.send(EngineEvent::Error(
+            "Configure your Base URL and Model in Settings first".into(),
+        ));
+        return;
+    }
+
     {
         let Ok(mut active) = shared.active.lock() else {
             return;
@@ -191,9 +229,10 @@ fn start_recording(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
 
     let _ = evt_tx.send(EngineEvent::Status(Status::Starting));
 
-    match Recorder::start() {
+    match Recorder::start(shared.audio_level.clone()) {
         Ok(recorder) => {
             crate::dlog!("[audio] recording started");
+            prewarm_connection(&settings);
             if let Ok(mut active) = shared.active.lock() {
                 *active = Some(Active::Recording(recorder));
             }
@@ -210,7 +249,19 @@ fn start_recording(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
     }
 }
 
-fn stop_and_transcribe(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
+fn cancel_recording(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
+    let holder = shared.active.lock().ok().and_then(|mut a| a.take());
+    if let Some(Active::Recording(recorder)) = holder {
+        recorder.cancel();
+        let _ = evt_tx.send(EngineEvent::Status(Status::Idle));
+    }
+}
+
+fn stop_and_transcribe(
+    shared: &Arc<Shared>,
+    cmd_rx: &Receiver<Command>,
+    evt_tx: &Sender<EngineEvent>,
+) {
     let holder = shared.active.lock().ok().and_then(|mut a| a.take());
     let Some(Active::Recording(recorder)) = holder else {
         return;
@@ -218,6 +269,7 @@ fn stop_and_transcribe(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
 
     let _ = evt_tx.send(EngineEvent::Status(Status::Transcribing));
 
+    let started = Instant::now();
     let wav = match recorder.finish() {
         Ok(w) => w,
         Err(e) => {
@@ -226,6 +278,8 @@ fn stop_and_transcribe(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
             return;
         }
     };
+    let encode_ms = started.elapsed().as_millis();
+    let wav_kb = wav.len() / 1024;
 
     let settings = match shared.settings.lock() {
         Ok(s) => s.clone(),
@@ -234,16 +288,48 @@ fn stop_and_transcribe(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
 
     // Runs on this thread so the next hotkey press cannot start a new recording
     // before the previous one is finished.
+    let api_start = Instant::now();
     match transcribe_blocking(&settings, wav) {
         Ok(raw) => {
+            let api_ms = api_start.elapsed().as_millis();
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            crate::dlog!(
+                "[perf] wav={wav_kb}KB encode={encode_ms}ms api={api_ms}ms total={elapsed_ms}ms"
+            );
             let text = finish_transcript(&raw, settings.clean_filler, settings.smart_format);
-            let _ = evt_tx.send(EngineEvent::Transcript(text.clone()));
-            if let Err(e) = inject::insert_text(&text) {
-                let _ = evt_tx.send(EngineEvent::Error(e));
+            if text.is_empty() {
+                let _ = evt_tx.send(EngineEvent::Error(
+                    "Nothing to insert after cleaning transcript".into(),
+                ));
+            } else {
+                let _ = evt_tx.send(EngineEvent::Transcript {
+                    text: text.clone(),
+                    elapsed_ms,
+                });
+                if let Err(e) = inject::insert_text(&text) {
+                    let _ = evt_tx.send(EngineEvent::Error(e));
+                }
             }
         }
         Err(e) => {
             let _ = evt_tx.send(EngineEvent::Error(e.to_string()));
+        }
+    }
+
+    // Drop any stray hotkey commands queued while waiting on transcription,
+    // while still applying settings updates or model fetches.
+    while let Ok(queued) = cmd_rx.try_recv() {
+        match queued {
+            Command::Update(new) => {
+                if let Ok(mut s) = shared.settings.lock() {
+                    *s = new;
+                }
+            }
+            Command::FetchModels => spawn_fetch_models(shared, evt_tx),
+            Command::Toggle
+            | Command::StartRecording
+            | Command::StopRecording
+            | Command::Cancel => {}
         }
     }
 
