@@ -3,6 +3,7 @@ name = "dictate_lite"
 version = "0.1.0"
 authors = ["pratheek-c <pratheekchriz@gmail.com>"]
 edition = "2021"
+default-run = "dictate_lite"
 
 [dependencies]
 dioxus = { version = "0.7.1", features = ["desktop"] }
@@ -17,24 +18,36 @@ reqwest = { version = "0.12", default-features = false, features = [
 ] }
 cpal = "0.16"
 arboard = { version = "3", default-features = false }
-global-hotkey = "0.7"
 futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 tokio = { version = "1", features = ["time", "rt", "sync"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+tungstenite = { version = "0.28.0", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+url = "2.5"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [features]
 default = ["desktop"]
 desktop = ["dioxus/desktop"]
 
+[dev-dependencies]
+# Only used by `examples/make_icon.rs`, which regenerates the committed icons.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [profile.release]
-opt-level = "s"
+# The resampler and the WebSocket loop are on the latency path; size-only
+# optimisation measurably slows the former, so trade a little binary size back.
+opt-level = 2
 lto = true
 codegen-units = 1
 panic = "abort"

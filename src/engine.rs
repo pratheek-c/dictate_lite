@@ -1,5 +1,4 @@
-//! Dictation engine: owns the hotkey listener, the recorder, and a worker that
-//! transcribes and injects text.
+//! Dictation engine: owns the recorder, the request thread, and the state machine.
 //!
 //! Everything here runs on native threads, never inside the Dioxus runtime, so
 //! the webview stays at ~0% CPU while idle. The UI talks to it through two
@@ -7,18 +6,24 @@
 //!
 //! * [`EngineHandle`] — commands from UI → engine
 //! * [`EngineEvent`] — status pushes from engine → UI
+//!
+//! Network work always happens on its own thread, so a slow endpoint can never
+//! block the hotkey, `Cancel`, or a settings update.
 
 use crate::audio::Recorder;
+use crate::cartesia::CartesiaSession;
 use crate::format::finish_transcript;
+use crate::hotkey::{command_for_hotkey, Action, HotkeyState};
 use crate::inject;
-use crate::settings::{HotkeyMode, Settings};
-use crate::transcribe::{list_models_blocking, prewarm_connection, transcribe_blocking};
-use global_hotkey::HotKeyState;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use crate::settings::Settings;
+use crate::transcribe::{
+    list_models_blocking, prewarm_connection, transcribe_blocking, TranscribeError,
+};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::Arc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Snapshot of the engine state, used to render the overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,28 +42,35 @@ pub enum Status {
 #[derive(Debug, Clone)]
 pub enum EngineEvent {
     Status(Status),
-    /// A finished, cleaned transcript ready to show and inject.
-    Transcript { text: String, elapsed_ms: u64 },
+    /// A finished, cleaned transcript.
+    Transcript {
+        text: String,
+        elapsed_ms: u64,
+        /// False when the text landed on the clipboard but could not be pasted.
+        pasted: bool,
+    },
     /// Something went wrong; the string is user-facing.
     Error(String),
     /// Models fetched from the endpoint.
     Models(Vec<String>),
     /// Model fetch failed.
     ModelsError(String),
+    /// A secondary launch signaled us to show and focus the main window.
+    ShowWindow,
 }
 
-/// Command the UI sends to the engine.
+/// Command the UI (or the hotkey detector) sends to the engine.
 #[derive(Debug, Clone)]
 pub enum Command {
     /// Apply new settings.
     Update(Settings),
-    /// Hotkey toggled (tap mode) or pushed in from the UI button.
+    /// Global hotkey edge.
+    Hotkey(HotkeyState),
+    /// Start/stop in one call (UI buttons).
     Toggle,
-    /// Push-to-talk: start recording.
-    StartRecording,
-    /// Push-to-talk: stop and transcribe.
+    /// Stop and transcribe.
     StopRecording,
-    /// Abort an in-progress recording without transcribing.
+    /// Abort an in-progress recording or request without transcribing.
     Cancel,
     /// Fetch the model list using the current settings.
     FetchModels,
@@ -96,9 +108,27 @@ impl EngineHandle {
 }
 
 /// What is currently held in the "active" slot while dictation is in progress.
+///
+/// Each variant carries the settings that were in force when recording started,
+/// so editing settings mid-recording cannot redirect audio to another provider.
 enum Active {
-    Starting,
-    Recording(Recorder),
+    Recording {
+        recorder: Recorder,
+        settings: Settings,
+    },
+    RecordingCartesia {
+        recorder: Recorder,
+        session: CartesiaSession,
+        settings: Settings,
+    },
+}
+
+/// A transcribe request running on its own thread.
+struct Job {
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Result<String, TranscribeError>>,
+    started: Instant,
+    settings: Settings,
 }
 
 /// Spin up the engine. Returns the handle plus a receiver the UI drains.
@@ -111,227 +141,340 @@ pub fn start(initial: Settings) -> (EngineHandle, Receiver<EngineEvent>) {
         tx: cmd_tx,
         audio_level: audio_level.clone(),
     };
-    let shared = Arc::new(Shared::new(initial, audio_level));
 
-    // Worker owns the recorder and the blocking API calls.
+    if let Err(e) = thread::Builder::new()
+        .name("dictate-worker".into())
+        .spawn(move || worker_loop(initial, audio_level, cmd_rx, evt_tx))
     {
-        let shared = shared.clone();
-        let evt_tx = evt_tx.clone();
-        thread::Builder::new()
-            .name("dictate-worker".into())
-            .spawn(move || worker_loop(shared, cmd_rx, evt_tx))
-            .expect("spawn worker thread");
+        // Never abort the process over a thread spawn: the UI can still explain.
+        crate::dlog!("[engine] could not start worker thread: {e}");
     }
 
-    // The global hotkey is registered through Dioxus's shortcut registry (see
-    // `ui::settings`), because Dioxus installs its own `GlobalHotKeyEvent` handler
-    // at startup, which makes the crate's receiver channel inert.
     (handle, evt_rx)
 }
 
-/// Decide what a hotkey state means for the current mode and queue the command.
-///
-/// Kept here so the hotkey rules live next to the engine they drive.
-pub fn command_for_hotkey(mode: HotkeyMode, state: HotKeyState) -> Option<Command> {
-    match (mode, state) {
-        (HotkeyMode::Tap, HotKeyState::Pressed) => Some(Command::Toggle),
-        (HotkeyMode::Hold, HotKeyState::Pressed) => Some(Command::StartRecording),
-        (HotkeyMode::Hold, HotKeyState::Released) => Some(Command::StopRecording),
-        // Tap mode acts on press only; ignore the release.
-        (HotkeyMode::Tap, HotKeyState::Released) => None,
+struct Worker {
+    settings: Settings,
+    level: Arc<AtomicU32>,
+    active: Option<Active>,
+    job: Option<Job>,
+    evt: Sender<EngineEvent>,
+}
+
+impl Worker {
+    fn emit(&self, event: EngineEvent) {
+        let _ = self.evt.send(event);
     }
-}
 
-/// State shared between the hotkey thread and the worker thread.
-struct Shared {
-    settings: Mutex<Settings>,
-    active: Mutex<Option<Active>>,
-    audio_level: Arc<AtomicU32>,
-}
+    fn status(&self, status: Status) {
+        self.emit(EngineEvent::Status(status));
+    }
 
-impl Shared {
-    fn new(settings: Settings, audio_level: Arc<AtomicU32>) -> Self {
-        Self {
-            settings: Mutex::new(settings),
-            active: Mutex::new(None),
-            audio_level,
+    fn error(&self, message: impl Into<String>) {
+        self.emit(EngineEvent::Error(message.into()));
+    }
+
+    /// Error sink handed to the audio stream so a dead microphone is visible.
+    fn audio_error_sink(&self) -> impl Fn(String) + Send + 'static {
+        let evt = self.evt.clone();
+        move |message| {
+            let _ = evt.send(EngineEvent::Error(message));
         }
     }
-}
 
-/// Worker thread: serializes recording and transcription.
-fn worker_loop(shared: Arc<Shared>, cmd_rx: Receiver<Command>, evt_tx: Sender<EngineEvent>) {
-    while let Ok(cmd) = cmd_rx.recv() {
+    fn handle(&mut self, cmd: Command) {
         match cmd {
-            Command::Toggle => {
-                let recording = shared
-                    .active
-                    .lock()
-                    .map(|a| matches!(*a, Some(Active::Recording(_))))
-                    .unwrap_or(false);
-                if recording {
-                    stop_and_transcribe(&shared, &cmd_rx, &evt_tx);
-                } else {
-                    start_recording(&shared, &evt_tx);
+            Command::Update(new) => self.settings = new,
+            Command::Hotkey(state) => {
+                if let Some(action) = command_for_hotkey(self.settings.hotkey_mode, state) {
+                    crate::dlog!("[hotkey] {state:?} -> {action:?}");
+                    match action {
+                        Action::Toggle => self.toggle(),
+                        Action::Start => self.start(),
+                        Action::Stop => self.stop(),
+                    }
                 }
             }
-            Command::StartRecording => start_recording(&shared, &evt_tx),
-            Command::StopRecording => stop_and_transcribe(&shared, &cmd_rx, &evt_tx),
-            Command::Cancel => cancel_recording(&shared, &evt_tx),
-            Command::Update(new) => {
-                if let Ok(mut s) = shared.settings.lock() {
-                    *s = new;
+            Command::Toggle => self.toggle(),
+            Command::StopRecording => self.stop(),
+            Command::Cancel => self.cancel(),
+            Command::FetchModels => self.fetch_models(),
+        }
+    }
+
+    /// Tap semantics: stop if recording, start if free, ignore while a request
+    /// is in flight (so a queued press cannot resurrect a stale recording).
+    fn toggle(&mut self) {
+        if self.active.is_some() {
+            self.stop();
+        } else if self.job.is_none() {
+            self.start();
+        }
+    }
+
+    fn start(&mut self) {
+        if self.active.is_some() || self.job.is_some() {
+            return;
+        }
+        if !self.settings.is_configured() {
+            self.error("Configure your Base URL and Model in Settings first");
+            return;
+        }
+
+        let settings = self.settings.clone();
+        self.status(Status::Starting);
+
+        if settings.is_cartesia_ws() {
+            let (chunk_tx, chunk_rx) = mpsc::channel();
+            let on_error = self.audio_error_sink();
+            match Recorder::start_streaming(self.level.clone(), chunk_tx, on_error) {
+                Ok(recorder) => {
+                    let rate = recorder.sample_rate();
+                    crate::dlog!("[audio] streaming recording started (Cartesia WS @ {rate}Hz)");
+                    let session = CartesiaSession::start(settings.clone(), rate, chunk_rx);
+                    self.active = Some(Active::RecordingCartesia {
+                        recorder,
+                        session,
+                        settings,
+                    });
+                    self.status(Status::Recording);
+                }
+                Err(e) => {
+                    crate::dlog!("[audio] streaming recorder failed: {e}");
+                    self.status(Status::Idle);
+                    self.error(e);
                 }
             }
-            Command::FetchModels => spawn_fetch_models(&shared, &evt_tx),
+            return;
+        }
+
+        let on_error = self.audio_error_sink();
+        match Recorder::start(self.level.clone(), on_error) {
+            Ok(recorder) => {
+                crate::dlog!("[audio] recording started");
+                prewarm_connection(&settings);
+                self.active = Some(Active::Recording { recorder, settings });
+                self.status(Status::Recording);
+            }
+            Err(e) => {
+                crate::dlog!("[audio] recorder failed: {e}");
+                self.status(Status::Idle);
+                self.error(e);
+            }
         }
     }
-}
 
-fn spawn_fetch_models(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
-    let settings = match shared.settings.lock() {
-        Ok(s) => s.clone(),
-        Err(_) => return,
-    };
-    let evt_tx = evt_tx.clone();
-    thread::spawn(move || match list_models_blocking(&settings) {
-        Ok(models) => {
-            let _ = evt_tx.send(EngineEvent::Models(models));
-        }
-        Err(e) => {
-            let _ = evt_tx.send(EngineEvent::ModelsError(e));
-        }
-    });
-}
-
-fn start_recording(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
-    let settings = match shared.settings.lock() {
-        Ok(s) => s.clone(),
-        Err(_) => return,
-    };
-    if !settings.is_configured() {
-        let _ = evt_tx.send(EngineEvent::Error(
-            "Configure your Base URL and Model in Settings first".into(),
-        ));
-        return;
-    }
-
-    {
-        let Ok(mut active) = shared.active.lock() else {
+    fn stop(&mut self) {
+        let Some(active) = self.active.take() else {
             return;
         };
-        // Already recording or busy transcribing — do not open a second mic stream.
-        if active.is_some() {
-            return;
-        }
-        *active = Some(Active::Starting);
-    }
+        self.status(Status::Transcribing);
 
-    let _ = evt_tx.send(EngineEvent::Status(Status::Starting));
-
-    match Recorder::start(shared.audio_level.clone()) {
-        Ok(recorder) => {
-            crate::dlog!("[audio] recording started");
-            prewarm_connection(&settings);
-            if let Ok(mut active) = shared.active.lock() {
-                *active = Some(Active::Recording(recorder));
-            }
-            let _ = evt_tx.send(EngineEvent::Status(Status::Recording));
-        }
-        Err(e) => {
-            crate::dlog!("[audio] Recorder::start failed: {e}");
-            if let Ok(mut active) = shared.active.lock() {
-                *active = None;
-            }
-            let _ = evt_tx.send(EngineEvent::Status(Status::Idle));
-            let _ = evt_tx.send(EngineEvent::Error(e));
-        }
-    }
-}
-
-fn cancel_recording(shared: &Arc<Shared>, evt_tx: &Sender<EngineEvent>) {
-    let holder = shared.active.lock().ok().and_then(|mut a| a.take());
-    if let Some(Active::Recording(recorder)) = holder {
-        recorder.cancel();
-        let _ = evt_tx.send(EngineEvent::Status(Status::Idle));
-    }
-}
-
-fn stop_and_transcribe(
-    shared: &Arc<Shared>,
-    cmd_rx: &Receiver<Command>,
-    evt_tx: &Sender<EngineEvent>,
-) {
-    let holder = shared.active.lock().ok().and_then(|mut a| a.take());
-    let Some(Active::Recording(recorder)) = holder else {
-        return;
-    };
-
-    let _ = evt_tx.send(EngineEvent::Status(Status::Transcribing));
-
-    let started = Instant::now();
-    let wav = match recorder.finish() {
-        Ok(w) => w,
-        Err(e) => {
-            let _ = evt_tx.send(EngineEvent::Status(Status::Idle));
-            let _ = evt_tx.send(EngineEvent::Error(e));
-            return;
-        }
-    };
-    let encode_ms = started.elapsed().as_millis();
-    let wav_kb = wav.len() / 1024;
-
-    let settings = match shared.settings.lock() {
-        Ok(s) => s.clone(),
-        Err(_) => Settings::default(),
-    };
-
-    // Runs on this thread so the next hotkey press cannot start a new recording
-    // before the previous one is finished.
-    let api_start = Instant::now();
-    match transcribe_blocking(&settings, wav) {
-        Ok(raw) => {
-            let api_ms = api_start.elapsed().as_millis();
-            let elapsed_ms = started.elapsed().as_millis() as u64;
-            crate::dlog!(
-                "[perf] wav={wav_kb}KB encode={encode_ms}ms api={api_ms}ms total={elapsed_ms}ms"
-            );
-            let text = finish_transcript(&raw, settings.clean_filler, settings.smart_format);
-            if text.is_empty() {
-                let _ = evt_tx.send(EngineEvent::Error(
-                    "Nothing to insert after cleaning transcript".into(),
-                ));
-            } else {
-                let _ = evt_tx.send(EngineEvent::Transcript {
-                    text: text.clone(),
-                    elapsed_ms,
+        match active {
+            Active::Recording { recorder, settings } => {
+                let wav = match recorder.finish() {
+                    Ok(wav) => wav,
+                    Err(e) => {
+                        self.status(Status::Idle);
+                        self.error(e);
+                        return;
+                    }
+                };
+                let cancel = Arc::new(AtomicBool::new(false));
+                self.spawn_job(settings.clone(), cancel, move || {
+                    transcribe_blocking(&settings, wav)
                 });
-                if let Err(e) = inject::insert_text(&text) {
-                    let _ = evt_tx.send(EngineEvent::Error(e));
-                }
             }
-        }
-        Err(e) => {
-            let _ = evt_tx.send(EngineEvent::Error(e.to_string()));
+            Active::RecordingCartesia {
+                recorder,
+                session,
+                settings,
+            } => {
+                recorder.finish_streaming();
+                let cancel = session.cancel_flag();
+                self.spawn_job(settings, cancel, move || session.finish());
+            }
         }
     }
 
-    // Drop any stray hotkey commands queued while waiting on transcription,
-    // while still applying settings updates or model fetches.
-    while let Ok(queued) = cmd_rx.try_recv() {
-        match queued {
-            Command::Update(new) => {
-                if let Ok(mut s) = shared.settings.lock() {
-                    *s = new;
+    fn cancel(&mut self) {
+        if let Some(active) = self.active.take() {
+            match active {
+                Active::Recording { recorder, .. } => recorder.cancel(),
+                Active::RecordingCartesia {
+                    recorder, session, ..
+                } => {
+                    recorder.cancel();
+                    session.cancel_flag().store(true, Ordering::Relaxed);
                 }
             }
-            Command::FetchModels => spawn_fetch_models(shared, evt_tx),
-            Command::Toggle
-            | Command::StartRecording
-            | Command::StopRecording
-            | Command::Cancel => {}
+            self.status(Status::Idle);
+        }
+        if let Some(job) = self.job.take() {
+            // The thread cannot be interrupted mid-request; it is abandoned and
+            // its result is dropped when it eventually finishes.
+            job.cancel.store(true, Ordering::Relaxed);
+            self.status(Status::Idle);
         }
     }
 
-    let _ = evt_tx.send(EngineEvent::Status(Status::Idle));
+    fn spawn_job<F>(&mut self, settings: Settings, cancel: Arc<AtomicBool>, work: F)
+    where
+        F: FnOnce() -> Result<String, TranscribeError> + Send + 'static,
+    {
+        let (tx, rx) = mpsc::channel();
+        let spawned = thread::Builder::new()
+            .name("dictate-request".into())
+            .spawn(move || {
+                let result = work();
+                let _ = tx.send(result);
+            });
+
+        match spawned {
+            Ok(_) => {
+                self.job = Some(Job {
+                    cancel,
+                    rx,
+                    started: Instant::now(),
+                    settings,
+                });
+            }
+            Err(e) => {
+                crate::dlog!("[engine] could not start request thread: {e}");
+                self.status(Status::Idle);
+                self.error("could not start the transcription request");
+            }
+        }
+    }
+
+    /// Returns true when the job finished and was consumed.
+    fn poll_job(&mut self) -> bool {
+        let Some(job) = self.job.as_ref() else {
+            return false;
+        };
+        match job.rx.try_recv() {
+            Ok(result) => {
+                let Some(job) = self.job.take() else {
+                    return false;
+                };
+                self.complete(result, &job.settings, job.started);
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                // The thread vanished without reporting (panic/abort path).
+                self.job = None;
+                self.status(Status::Idle);
+                self.error("transcription stopped unexpectedly — try again");
+                true
+            }
+        }
+    }
+
+    fn complete(
+        &mut self,
+        result: Result<String, TranscribeError>,
+        settings: &Settings,
+        started: Instant,
+    ) {
+        match result {
+            Ok(raw) => {
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                let text = finish_transcript(&raw, settings.clean_filler, settings.smart_format);
+                if text.is_empty() {
+                    self.error("Nothing to insert after cleaning transcript");
+                } else {
+                    // Inject first so the reported outcome matches reality.
+                    let pasted = inject::insert_text(&text);
+                    self.emit(EngineEvent::Transcript {
+                        text,
+                        elapsed_ms,
+                        pasted: pasted.is_ok(),
+                    });
+                    if let Err(e) = pasted {
+                        self.error(e);
+                    }
+                }
+            }
+            Err(e) => self.error(e.to_string()),
+        }
+        self.status(Status::Idle);
+    }
+
+    fn fetch_models(&self) {
+        let settings = self.settings.clone();
+        let evt = self.evt.clone();
+        let spawned = thread::Builder::new()
+            .name("dictate-models".into())
+            .spawn(move || match list_models_blocking(&settings) {
+                Ok(models) => {
+                    let _ = evt.send(EngineEvent::Models(models));
+                }
+                Err(e) => {
+                    let _ = evt.send(EngineEvent::ModelsError(e));
+                }
+            });
+        if let Err(e) = spawned {
+            crate::dlog!("[engine] could not start model fetch: {e}");
+            self.error("could not start the model request");
+        }
+    }
+}
+
+/// Worker thread: serializes commands, never blocks on the network.
+fn worker_loop(
+    initial: Settings,
+    level: Arc<AtomicU32>,
+    cmd_rx: Receiver<Command>,
+    evt_tx: Sender<EngineEvent>,
+) {
+    let mut worker = Worker {
+        settings: initial,
+        level,
+        active: None,
+        job: None,
+        evt: evt_tx,
+    };
+
+    loop {
+        if worker.poll_job() {
+            continue;
+        }
+        // While a request is in flight, wake up regularly so a finished job is
+        // reported promptly without polling at full speed.
+        let timeout = if worker.job.is_some() {
+            Duration::from_millis(20)
+        } else {
+            Duration::from_secs(3600)
+        };
+        match cmd_rx.recv_timeout(timeout) {
+            Ok(cmd) => worker.handle(cmd),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tap_mode_toggle_maps_to_hotkey_actions() {
+        use crate::settings::HotkeyMode;
+        assert_eq!(
+            command_for_hotkey(HotkeyMode::Tap, HotkeyState::Pressed),
+            Some(Action::Toggle)
+        );
+        assert_eq!(
+            command_for_hotkey(HotkeyMode::Hold, HotkeyState::Released),
+            Some(Action::Stop)
+        );
+    }
+
+    #[test]
+    fn status_is_comparable_for_the_ui() {
+        assert_eq!(Status::Idle, Status::Idle);
+        assert_ne!(Status::Recording, Status::Transcribing);
+    }
 }

@@ -1,9 +1,17 @@
 [application]
+name = "Dictate Lite"
+
+[bundle]
+identifier = "com.pratheek.dictate-lite"
+publisher = "Pratheek C"
+icon = ["assets/icon.ico", "assets/icon.png"]
+short_description = "Lightweight background dictation app for Windows"
+copyright = "Copyright (c) 2026 Pratheek C"
 
 [web.app]
 
 # HTML title tag content
-title = "dictate_lite"
+title = "Dictate Lite"
 
 # include `assets` in web platform
 [web.resource]

@@ -1,4 +1,4 @@
-//! One-off generator for the app icon (run with `cargo run --bin make_icon`).
+//! One-off generator for the app icon (run with `cargo run --example make_icon`).
 //! Draws an anti-aliased dark carbon rounded tile with a crisp white microphone
 //! glyph and a subtle red recording dot, then writes `assets/icon.png` and a
 //! multi-size `assets/icon.ico`.
@@ -104,7 +104,8 @@ fn draw() -> RgbaImage {
 fn main() {
     let base = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
     let img = draw();
-    img.save(format!("{base}/icon.png")).expect("write icon.png");
+    img.save(format!("{base}/icon.png"))
+        .expect("write icon.png");
 
     // Build a .ico containing 16/32/48/64/128/256 px frames. Each frame is a PNG
     // entry, which Windows supports for all sizes.
@@ -142,5 +143,8 @@ fn main() {
     }
 
     std::fs::write(format!("{base}/icon.ico"), &ico).expect("write icon.ico");
-    println!("wrote assets/icon.png and assets/icon.ico ({} frames)", frames.len());
+    println!(
+        "wrote assets/icon.png and assets/icon.ico ({} frames)",
+        frames.len()
+    );
 }

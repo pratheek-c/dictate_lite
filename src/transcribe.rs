@@ -14,8 +14,32 @@ static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 static LAST_WARMED: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
 
 #[derive(Debug, Deserialize)]
-struct TranscriptionResponse {
+struct Segment {
+    #[serde(default)]
     text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TranscriptionResponse {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    segments: Vec<Segment>,
+}
+
+impl TranscriptionResponse {
+    fn into_text(self) -> String {
+        let trimmed = self.text.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+        self.segments
+            .into_iter()
+            .map(|s| s.text.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
 /// Errors surfaced to the UI, each mapped to an actionable message.
@@ -36,7 +60,10 @@ impl std::fmt::Display for TranscribeError {
             Self::Unauthorized => write!(f, "invalid API key — check it in settings"),
             Self::BadRequest(e) => write!(f, "the request was rejected: {e}"),
             Self::NotFound(e) => {
-                write!(f, "endpoint or model not found — check the base URL and model name ({e})")
+                write!(
+                    f,
+                    "endpoint or model not found — check the base URL and model name ({e})"
+                )
             }
             Self::Server(code, e) => write!(f, "server error {code}: {e}"),
             Self::Empty => write!(f, "the server returned an empty transcript"),
@@ -49,7 +76,10 @@ impl std::error::Error for TranscribeError {}
 fn http_client() -> &'static Client {
     HTTP_CLIENT.get_or_init(|| {
         Client::builder()
-            .timeout(Duration::from_secs(120))
+            // A dictation request that has not answered in 30 s is a failure the
+            // user needs to know about, not something to wait two minutes for.
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(10))
             .tcp_nodelay(true)
             .pool_idle_timeout(Duration::from_secs(90))
             .build()
@@ -151,12 +181,11 @@ pub fn transcribe_blocking(settings: &Settings, wav: Vec<u8>) -> Result<String, 
     }
 
     let text = serde_json::from_str::<TranscriptionResponse>(&body)
-        .map(|r| r.text)
+        .map(TranscriptionResponse::into_text)
         .map_err(|_| {
             TranscribeError::BadRequest(format!("unexpected response: {}", truncate(&body, 200)))
         })?;
 
-    let text = text.trim().to_string();
     if text.is_empty() {
         return Err(TranscribeError::Empty);
     }
@@ -194,9 +223,7 @@ pub fn list_models_blocking(settings: &Settings) -> Result<Vec<String>, String> 
         request = request.bearer_auth(settings.api_key.trim());
     }
 
-    let response = request
-        .send()
-        .map_err(|e| format!("network error: {e}"))?;
+    let response = request.send().map_err(|e| format!("network error: {e}"))?;
     let status = response.status();
     let body = response.text().map_err(|e| e.to_string())?;
 
@@ -278,5 +305,12 @@ mod tests {
         assert!(validate_base_url("https://api.openai.com/v1").is_ok());
         assert!(validate_base_url("http://localhost:8000/v1").is_ok());
         assert!(validate_base_url("api.openai.com/v1").is_err());
+    }
+
+    #[test]
+    fn falls_back_to_segments_when_text_is_empty() {
+        let raw = r#"{"text":"","segments":[{"text":"Hello"},{"text":"world"}]}"#;
+        let parsed: TranscriptionResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.into_text(), "Hello world");
     }
 }

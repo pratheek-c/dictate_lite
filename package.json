@@ -1,0 +1,14 @@
+{
+  "name": "dictate-lite-ui",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Tailwind build for the Dictate Lite UI (assets/tailwind.css is generated).",
+  "scripts": {
+    "build:css": "tailwindcss -i tailwind.css -o assets/tailwind.css --minify",
+    "watch:css": "tailwindcss -i tailwind.css -o assets/tailwind.css --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "tailwindcss": "4.3.5"
+  }
+}

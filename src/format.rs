@@ -18,6 +18,7 @@ pub fn finish_transcript(raw: &str, clean_filler: bool, smart_format: bool) -> S
 fn remove_filler_words(text: &str) -> String {
     const FILLERS: &[&str] = &["um", "uh", "erm", "hmm", "mm", "ah"];
     let mut out: Vec<String> = Vec::new();
+    let mut removed = 0usize;
 
     for word in text.split_whitespace() {
         // Strip surrounding punctuation so "uh," and "...um." are recognised,
@@ -27,12 +28,17 @@ fn remove_filler_words(text: &str) -> String {
             .to_ascii_lowercase();
 
         if FILLERS.contains(&core.as_str()) {
+            removed += 1;
             continue;
         }
         out.push(word.to_string());
     }
 
-    // Joining after removals can leave doubled or dangling punctuation.
+    // Only touch punctuation when something was actually taken out; otherwise the
+    // user's own formatting ("Wait…", `"quoted"`) must survive untouched.
+    if removed == 0 {
+        return text.to_string();
+    }
     tidy_punctuation(&out.join(" "))
 }
 
@@ -80,8 +86,17 @@ fn tidy_punctuation(text: &str) -> String {
         }
     }
 
-    let trimmed = out.trim_start_matches([',', '.', ' ']);
-    trimmed.split_whitespace().collect::<Vec<_>>().join(" ")
+    // A dropped filler can leave a detached comma ("hello , world"): pull
+    // punctuation back onto the preceding word.
+    let joined = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut cleaned = String::with_capacity(joined.len());
+    for ch in joined.chars() {
+        if matches!(ch, ',' | '.' | '!' | '?') && cleaned.ends_with(' ') {
+            cleaned.pop();
+        }
+        cleaned.push(ch);
+    }
+    cleaned.trim_start_matches([',', '.']).trim().to_string()
 }
 
 fn collapse_whitespace(text: &str) -> String {
@@ -115,17 +130,26 @@ mod tests {
 
     #[test]
     fn removes_standalone_fillers() {
-        assert_eq!(finish_transcript("um so i think, uh, yes", true, true), "So i think, yes");
+        assert_eq!(
+            finish_transcript("um so i think, uh, yes", true, true),
+            "So i think, yes"
+        );
     }
 
     #[test]
     fn keeps_words_containing_filler_letters() {
-        assert_eq!(finish_transcript("umber and humble", true, false), "umber and humble");
+        assert_eq!(
+            finish_transcript("umber and humble", true, false),
+            "umber and humble"
+        );
     }
 
     #[test]
     fn formats_whitespace_and_case() {
-        assert_eq!(finish_transcript("  hello   world  ", false, true), "Hello world");
+        assert_eq!(
+            finish_transcript("  hello   world  ", false, true),
+            "Hello world"
+        );
     }
 
     #[test]
@@ -139,6 +163,27 @@ mod tests {
     #[test]
     fn filler_only_transcript_becomes_empty() {
         assert_eq!(finish_transcript("um, uh.", true, true), "");
+    }
+
+    #[test]
+    fn leaves_text_untouched_when_nothing_was_removed() {
+        // Quotes, ellipses and doubled punctuation are legitimate output.
+        let raw = r#"He said "wait…" and left!!"#;
+        assert_eq!(finish_transcript(raw, true, false), raw);
+    }
+
+    #[test]
+    fn does_not_leave_a_space_before_punctuation() {
+        // A filler followed by a detached comma keeps the comma, attached to the word before.
+        assert_eq!(
+            finish_transcript("hello um , world", true, true),
+            "Hello, world"
+        );
+        // A comma that belonged to the filler goes away with it.
+        assert_eq!(
+            finish_transcript("hello um, world", true, true),
+            "Hello world"
+        );
     }
 
     #[test]

@@ -1,9 +1,14 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod audio;
+mod cartesia;
 mod engine;
 mod format;
+mod hotkey;
 mod inject;
 mod log;
 mod settings;
+mod single_instance;
 mod transcribe;
 mod ui;
 
@@ -11,7 +16,7 @@ use dioxus::desktop::tao::dpi::LogicalSize;
 use dioxus::desktop::tao::window::WindowBuilder;
 use dioxus::desktop::trayicon::menu::{Menu, MenuItem, PredefinedMenuItem};
 use dioxus::desktop::trayicon::{
-    init_tray_icon, DioxusTrayIcon, MouseButton, MouseButtonState, TrayIconEvent,
+    DioxusTrayIcon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
 };
 use dioxus::desktop::{
     icon_from_memory, use_tray_icon_event_handler, use_tray_menu_event_handler, Config,
@@ -19,13 +24,15 @@ use dioxus::desktop::{
 };
 use dioxus::prelude::*;
 use futures_util::StreamExt;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use crate::engine::{Command, EngineEvent, EngineHandle, Status};
 use crate::settings::Settings;
 use crate::ui::overlay::{Overlay, SharedOverlay};
 use crate::ui::settings::SettingsWindow;
-use crate::ui::{AppCtx, Notice, TranscriptEntry, APP_ICON_PNG};
+use crate::ui::{AppCtx, NoticeKind, TranscriptEntry, APP_ICON_PNG};
 
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 
@@ -38,15 +45,45 @@ static BRIDGE: OnceLock<Mutex<Option<futures_channel::mpsc::UnboundedReceiver<En
 /// plain `fn`.
 static BOOT: OnceLock<(Settings, EngineHandle)> = OnceLock::new();
 
+/// Kept alive so the detector can be stopped on shutdown if that is ever needed.
+static HOTKEY: OnceLock<std::sync::Arc<AtomicBool>> = OnceLock::new();
+
+/// Meter cadence for both the in-window meter and the pill.
+const METER_INTERVAL: Duration = Duration::from_millis(50);
+
 fn main() {
+    // A panic in any thread must leave a trace: release builds have no console.
+    std::panic::set_hook(Box::new(|info| {
+        crate::dlog!("[panic] {info}");
+    }));
+
+    let wake_handle = match single_instance::acquire() {
+        single_instance::Instance::Primary(h) => h,
+        single_instance::Instance::AlreadyRunning => return,
+    };
+
     let settings = Settings::load();
-    let start_hidden = settings.start_hidden;
+    // Only start hidden when launched via Windows startup (`--hidden`); manual launches
+    // from the Start Menu or shortcut always open the window visibly.
+    let start_hidden = std::env::args().any(|arg| arg == "--hidden");
     let (engine, events) = engine::start(settings.clone());
+
+    // Global Ctrl+Space detection feeds commands straight into the engine.
+    let hotkey_engine = engine.clone();
+    let _ = HOTKEY.set(hotkey::spawn(move |state| {
+        hotkey_engine.send(Command::Hotkey(state));
+    }));
 
     // Convert the engine's sync channel into a futures channel the UI can await,
     // so the webview only wakes when something actually happens.
     let (tx, rx) = futures_channel::mpsc::unbounded::<EngineEvent>();
-    std::thread::Builder::new()
+    {
+        let wake_tx = tx.clone();
+        single_instance::watch_for_wake(wake_handle, move || {
+            let _ = wake_tx.unbounded_send(EngineEvent::ShowWindow);
+        });
+    }
+    if let Err(e) = std::thread::Builder::new()
         .name("dictate-bridge".into())
         .spawn(move || {
             while let Ok(event) = events.recv() {
@@ -55,7 +92,9 @@ fn main() {
                 }
             }
         })
-        .expect("spawn bridge thread");
+    {
+        crate::dlog!("[boot] could not start the bridge thread: {e}");
+    }
 
     let _ = BRIDGE.set(Mutex::new(Some(rx)));
     let _ = BOOT.set((settings, engine));
@@ -73,48 +112,124 @@ fn main() {
         .with_menu(None)
         .with_window(window)
         .with_background_color((247, 247, 248, 255))
+        .with_tray_icon_show_window_on_click(false)
         .with_close_behaviour(WindowCloseBehaviour::WindowHides)
         .with_exits_when_last_window_closes(false);
 
-    dioxus::LaunchBuilder::new()
-        .with_cfg(config)
-        .launch(App);
+    dioxus::LaunchBuilder::new().with_cfg(config).launch(App);
 }
 
 #[component]
 fn App() -> Element {
-    let (settings, engine) = BOOT
-        .get()
-        .cloned()
-        .expect("BOOT initialised before launch");
+    let Some((settings, engine)) = BOOT.get().cloned() else {
+        return rsx! {
+            div { class: "grid h-screen place-items-center bg-[#f7f7f8] text-zinc-700",
+                "Dictate Lite failed to start — check debug.log."
+            }
+        };
+    };
 
     let mut settings_signal = use_signal(|| settings.clone());
-    let mut saved_settings = use_signal(|| settings);
+    let saved_settings = use_signal(|| settings);
     let mut status = use_signal(|| Status::Idle);
     let mut models = use_signal(Vec::<String>::new);
     let mut fetching_models = use_signal(|| false);
-    let mut notice = use_signal(|| None::<Notice>);
-    let mut history = use_signal(Vec::<TranscriptEntry>::new);
+    let notice = use_signal(|| None::<crate::ui::Notice>);
+    let notice_seq = use_signal(|| 0u64);
+    let history = use_signal(Vec::<TranscriptEntry>::new);
+    let mut level = use_signal(|| 0.0f32);
+    let mut elapsed = use_signal(|| 0u64);
+    let mut tick = use_signal(|| 0u64);
     let engine_signal = use_signal(|| Some(engine.clone()));
 
-    // Register a system tray icon so hiding the main window never strands the user.
+    let ctx = AppCtx {
+        engine: engine_signal,
+        settings: settings_signal,
+        saved_settings,
+        status,
+        models,
+        fetching_models,
+        notice,
+        notice_seq,
+        history,
+        level,
+        elapsed,
+        tick,
+    };
+    use_context_provider(|| ctx);
+
+    // Single source of truth for status + audio level, readable from the pill's webview.
+    let shared: SharedOverlay = use_hook(|| SharedOverlay::new(engine.audio_level_cell()));
+    let overlay = use_hook(|| Overlay::new(shared.clone()));
+
+    // Create the pill window up-front (hidden) so the first dictation is instant.
+    {
+        let overlay = overlay.clone();
+        use_effect(move || overlay.prepare());
+    }
+
+    // One metering loop for the whole window; cards subscribe to the signals they use.
+    {
+        let shared = shared.clone();
+        use_effect(move || {
+            if status() != Status::Recording {
+                if *level.peek() != 0.0 {
+                    level.set(0.0);
+                }
+                if *elapsed.peek() != 0 {
+                    elapsed.set(0);
+                }
+                return;
+            }
+            let Some(engine) = (engine_signal)() else {
+                return;
+            };
+            let shared = shared.clone();
+            spawn(async move {
+                while *status.peek() == Status::Recording {
+                    level.set(engine.audio_level());
+                    elapsed.set(shared.elapsed_secs());
+                    tick.with_mut(|t| *t = t.wrapping_add(1));
+                    tokio::time::sleep(METER_INTERVAL).await;
+                }
+                level.set(0.0);
+                elapsed.set(0);
+            });
+        });
+    }
+
+    // Register a system tray icon without panicking if the shell tray isn't ready yet.
     use_hook(|| {
         let menu = Menu::new();
         let show = MenuItem::with_id("show", "Open Dictate Lite", true, None);
         let toggle = MenuItem::with_id("toggle", "Start / Stop Dictation", true, None);
         let sep1 = PredefinedMenuItem::separator();
+        let lang_en = MenuItem::with_id("lang_en", "Language: English", true, None);
         let lang_auto = MenuItem::with_id("lang_auto", "Language: Auto", true, None);
-        let lang_en = MenuItem::with_id("lang_en", "Language: English (en)", true, None);
-        let lang_ml = MenuItem::with_id("lang_ml", "Language: Malayalam (ml)", true, None);
         let sep2 = PredefinedMenuItem::separator();
         let quit = MenuItem::with_id("quit", "Quit", true, None);
-        let _ = menu.append_items(&[
-            &show, &toggle, &sep1, &lang_auto, &lang_en, &lang_ml, &sep2, &quit,
-        ]);
+        let _ = menu.append_items(&[&show, &toggle, &sep1, &lang_en, &lang_auto, &sep2, &quit]);
 
-        let icon = icon_from_memory::<DioxusTrayIcon>(APP_ICON_PNG).ok();
-        let tray = init_tray_icon(menu, icon);
-        let _ = tray.set_tooltip(Some("Dictate Lite — Ctrl + Space"));
+        let mut builder = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .with_tooltip("Dictate Lite — Ctrl + Space");
+        if let Ok(icon) = icon_from_memory::<DioxusTrayIcon>(APP_ICON_PNG) {
+            builder = builder.with_icon(icon);
+        }
+        match builder.build() {
+            Ok(tray) => {
+                provide_context(tray);
+            }
+            Err(e) => {
+                // Quit is still reachable from the settings footer.
+                crate::dlog!("[tray] failed to create tray icon: {e}");
+                ctx.notify(
+                    NoticeKind::Error,
+                    "System tray unavailable — use Quit in the footer",
+                );
+            }
+        }
     });
 
     use_tray_icon_event_handler(move |event| {
@@ -130,72 +245,38 @@ fn App() -> Element {
             }
         );
         if should_show {
-            let win = dioxus::desktop::window();
-            win.set_minimized(false);
-            win.set_visible(true);
-            win.set_focus();
+            show_main_window();
         }
     });
 
     {
         let engine_for_menu = engine.clone();
         use_tray_menu_event_handler(move |event| match event.id().as_ref() {
-            "show" => {
-                let win = dioxus::desktop::window();
-                win.set_minimized(false);
-                win.set_visible(true);
-                win.set_focus();
-            }
+            "show" => show_main_window(),
             "toggle" => engine_for_menu.send(Command::Toggle),
-            "lang_auto" | "lang_en" | "lang_ml" => {
-                let (code, label) = match event.id().as_ref() {
-                    "lang_en" => ("en", "English (en)"),
-                    "lang_ml" => ("ml", "Malayalam (ml)"),
-                    _ => ("", "Auto"),
+            "lang_en" | "lang_auto" => {
+                let (code, label) = if event.id().as_ref() == "lang_en" {
+                    ("en", "English")
+                } else {
+                    ("", "Auto")
                 };
                 settings_signal.write().language = code.to_string();
-                let current = settings_signal();
-                engine_for_menu.send(Command::Update(current.clone()));
-                if current.save().is_ok() {
-                    saved_settings.set(current);
-                }
-                notice.set(Some(Notice::info(format!("Language: {label}"))));
+                ctx.persist(false);
+                ctx.notify(NoticeKind::Info, format!("Language: {label}"));
             }
             "quit" => std::process::exit(0),
             _ => {}
         });
     }
 
-    // Single source of truth for status + audio level + language, readable from the pill's webview.
-    let shared: SharedOverlay = use_hook(|| {
-        SharedOverlay::new(engine.audio_level_cell(), settings_signal.peek().language.clone())
-    });
-    let overlay = use_hook(|| Overlay::new(shared.clone()));
-
-    {
-        let shared = shared.clone();
-        use_effect(move || {
-            shared.set_language(settings_signal().language);
-        });
-    }
-
-    use_context_provider(|| AppCtx {
-        engine: engine_signal,
-        settings: settings_signal,
-        saved_settings,
-        status,
-        models,
-        fetching_models,
-        notice,
-        history,
-    });
-
+    // Drain engine events inside the Dioxus runtime.
     use_hook(move || {
         let receiver = BRIDGE
             .get()
             .and_then(|slot| slot.lock().ok().and_then(|mut guard| guard.take()));
 
         let Some(mut events) = receiver else {
+            crate::dlog!("[boot] engine event bridge was already taken");
             return;
         };
 
@@ -203,44 +284,56 @@ fn App() -> Element {
             let mut next_id = 1u64;
             while let Some(event) = events.next().await {
                 match event {
-                    EngineEvent::Status(s) => {
-                        status.set(s);
-                        shared.set_status(s);
-                        overlay.sync(s);
+                    EngineEvent::Status(next) => {
+                        status.set(next);
+                        shared.set_status(next);
+                        overlay.refresh();
                     }
-                    EngineEvent::Transcript { text, elapsed_ms } => {
+                    EngineEvent::Transcript {
+                        text,
+                        elapsed_ms,
+                        pasted,
+                    } => {
                         let words = text.split_whitespace().count();
-                        let entry = TranscriptEntry {
+                        ctx.push_history(TranscriptEntry {
                             id: next_id,
                             text: text.clone(),
                             words,
                             elapsed_ms,
-                        };
-                        next_id += 1;
-                        history.with_mut(|list| {
-                            list.insert(0, entry);
-                            list.truncate(25);
+                            pasted,
                         });
+                        next_id += 1;
                         let secs = elapsed_ms as f64 / 1000.0;
-                        notice.set(Some(Notice::success(format!(
-                            "Inserted ({secs:.1}s): {}",
-                            truncate(&text, 48)
-                        ))));
+                        if pasted {
+                            ctx.notify(
+                                NoticeKind::Success,
+                                format!("Inserted ({secs:.1}s): {}", truncate(&text, 48)),
+                            );
+                        } else {
+                            ctx.notify(
+                                NoticeKind::Info,
+                                format!("Copied ({secs:.1}s): {}", truncate(&text, 48)),
+                            );
+                        }
                     }
-                    EngineEvent::Error(e) => notice.set(Some(Notice::error(e))),
+                    EngineEvent::Error(message) => {
+                        ctx.notify(NoticeKind::Error, message.clone());
+                        overlay.show_error(message);
+                    }
                     EngineEvent::Models(list) => {
                         let count = list.len();
                         models.set(list);
                         fetching_models.set(false);
-                        notice.set(Some(Notice::success(format!(
-                            "Loaded {count} model{}",
-                            if count == 1 { "" } else { "s" }
-                        ))));
+                        ctx.notify(
+                            NoticeKind::Success,
+                            format!("Loaded {count} model{}", if count == 1 { "" } else { "s" }),
+                        );
                     }
                     EngineEvent::ModelsError(e) => {
                         fetching_models.set(false);
-                        notice.set(Some(Notice::error(e)));
+                        ctx.notify(NoticeKind::Error, e);
                     }
+                    EngineEvent::ShowWindow => show_main_window(),
                 }
             }
         });
@@ -250,6 +343,13 @@ fn App() -> Element {
         document::Stylesheet { href: TAILWIND_CSS }
         SettingsWindow {}
     }
+}
+
+fn show_main_window() {
+    let win = dioxus::desktop::window();
+    win.set_minimized(false);
+    win.set_visible(true);
+    win.set_focus();
 }
 
 fn truncate(s: &str, max: usize) -> String {

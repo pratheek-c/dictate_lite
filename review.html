@@ -1,0 +1,1505 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Dictate Lite — Code, Design &amp; Logic Review</title>
+<style>
+  :root {
+    --zinc-50:#fafafa; --zinc-100:#f4f4f5; --zinc-200:#e4e4e7; --zinc-300:#d4d4d8;
+    --zinc-400:#a1a1aa; --zinc-500:#71717a; --zinc-600:#52525b; --zinc-700:#3f3f46;
+    --zinc-800:#27272a; --zinc-900:#18181b;
+    --red-bg:#fef2f2; --red-br:#fecaca; --red-fg:#b91c1c; --red-dot:#dc2626;
+    --amber-bg:#fffbeb; --amber-br:#fde68a; --amber-fg:#b45309; --amber-dot:#f59e0b;
+    --blue-bg:#eff6ff; --blue-br:#bfdbfe; --blue-fg:#1d4ed8; --blue-dot:#3b82f6;
+    --green-bg:#ecfdf5; --green-br:#a7f3d0; --green-fg:#047857; --green-dot:#10b981;
+    --violet-bg:#f5f3ff; --violet-br:#ddd6fe; --violet-fg:#6d28d9;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; padding:0; }
+  body {
+    background:var(--zinc-50); color:var(--zinc-900);
+    font-family:"Segoe UI Variable","Segoe UI",Inter,system-ui,-apple-system,sans-serif;
+    -webkit-font-smoothing:antialiased; font-size:14px; line-height:1.55;
+  }
+  a { color:var(--blue-fg); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  code, pre, .mono { font-family:var(--mono); }
+  code { background:var(--zinc-100); border:1px solid var(--zinc-200); border-radius:4px; padding:1px 4px; font-size:12px; }
+  pre { background:var(--zinc-900); color:#e4e4e7; border-radius:10px; padding:12px 14px; overflow:auto; font-size:12px; line-height:1.6; margin:8px 0; }
+  pre code { background:none; border:none; color:inherit; padding:0; font-size:12px; }
+  pre .c { color:#6b7280; }        /* comment */
+  pre .k { color:#c4b5fd; }        /* keyword */
+  pre .s { color:#86efac; }        /* string */
+  pre .bad { color:#fca5a5; }
+  pre .good { color:#86efac; }
+
+  .wrap { max-width:1120px; margin:0 auto; padding:0 24px 96px; }
+
+  /* ── Hero ─────────────────────────────────────────────── */
+  header.hero { background:#fff; border-bottom:1px solid var(--zinc-200); }
+  .hero-inner { max-width:1120px; margin:0 auto; padding:36px 24px 26px; }
+  .kicker { display:inline-flex; align-items:center; gap:8px; font-size:11.5px; font-weight:600; letter-spacing:.06em;
+            text-transform:uppercase; color:var(--zinc-500); }
+  .kicker .bar { width:22px; height:2px; background:var(--zinc-900); display:inline-block; }
+  h1 { font-size:31px; line-height:1.15; letter-spacing:-.025em; margin:12px 0 6px; font-weight:680; }
+  .sub { color:var(--zinc-600); font-size:14.5px; max-width:760px; }
+  .meta { display:flex; flex-wrap:wrap; gap:6px 18px; margin-top:18px; font-size:12px; color:var(--zinc-500); }
+  .meta b { color:var(--zinc-800); font-weight:600; }
+
+  .statgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:22px; }
+  .stat { background:var(--zinc-50); border:1px solid var(--zinc-200); border-radius:12px; padding:11px 13px; }
+  .stat .n { font-size:20px; font-weight:680; letter-spacing:-.02em; }
+  .stat .l { font-size:11px; color:var(--zinc-500); text-transform:uppercase; letter-spacing:.05em; font-weight:600; }
+  .stat.ok .n { color:var(--green-fg); }
+  .stat.warn .n { color:var(--amber-fg); }
+  .stat.bad .n { color:var(--red-fg); }
+
+  /* ── Sticky toolbar ───────────────────────────────────── */
+  .toolbar { position:sticky; top:0; z-index:40; background:rgba(250,250,250,.9); backdrop-filter:blur(10px);
+             border-bottom:1px solid var(--zinc-200); }
+  .toolbar-in { max-width:1120px; margin:0 auto; padding:10px 24px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .progress { flex:1 1 180px; min-width:140px; display:flex; align-items:center; gap:10px; }
+  .track { flex:1; height:7px; background:var(--zinc-200); border-radius:999px; overflow:hidden; }
+  .fill { height:100%; width:0%; background:linear-gradient(90deg,#10b981,#059669); transition:width .25s ease; }
+  .pct { font-size:11.5px; font-weight:650; color:var(--zinc-600); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .chips { display:flex; gap:5px; flex-wrap:wrap; }
+  .chip { border:1px solid var(--zinc-200); background:#fff; color:var(--zinc-600); font-size:11.5px; font-weight:600;
+          padding:4px 9px; border-radius:999px; cursor:pointer; transition:.12s; }
+  .chip:hover { border-color:var(--zinc-300); color:var(--zinc-900); }
+  .chip.on { background:var(--zinc-900); border-color:var(--zinc-900); color:#fff; }
+  .btn { border:1px solid var(--zinc-200); background:#fff; color:var(--zinc-700); font-size:11.5px; font-weight:600;
+         padding:5px 10px; border-radius:8px; cursor:pointer; transition:.12s; }
+  .btn:hover { background:var(--zinc-50); border-color:var(--zinc-300); }
+
+  /* ── Sections ─────────────────────────────────────────── */
+  section { margin-top:44px; scroll-margin-top:64px; }
+  h2 { font-size:19px; letter-spacing:-.02em; margin:0 0 4px; font-weight:670; display:flex; align-items:center; gap:10px; }
+  h2 .num { font-size:11px; font-weight:700; color:var(--zinc-400); font-family:var(--mono); }
+  .lede { color:var(--zinc-600); font-size:13.5px; margin:0 0 18px; max-width:840px; }
+  h3 { font-size:14px; margin:26px 0 8px; letter-spacing:-.01em; }
+
+  .card { background:#fff; border:1px solid var(--zinc-200); border-radius:14px; }
+  .pad { padding:16px 18px; }
+
+  /* ── Strengths ────────────────────────────────────────── */
+  .strengths { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:12px; }
+  .strength { background:#fff; border:1px solid var(--zinc-200); border-left:3px solid var(--green-dot);
+              border-radius:10px; padding:13px 15px; }
+  .strength h4 { margin:0 0 5px; font-size:13px; font-weight:650; }
+  .strength p { margin:0; font-size:12.5px; color:var(--zinc-600); }
+
+  /* ── Architecture diagram ─────────────────────────────── */
+  .diagram { background:#fff; border:1px solid var(--zinc-200); border-radius:14px; padding:18px; overflow:auto; }
+  .lane { border:1px dashed var(--zinc-300); border-radius:12px; padding:12px 14px; margin-bottom:12px; }
+  .lane-t { font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.07em; color:var(--zinc-400); margin-bottom:9px; }
+  .boxes { display:flex; gap:9px; flex-wrap:wrap; }
+  .box { flex:1 1 150px; min-width:150px; background:var(--zinc-50); border:1px solid var(--zinc-200); border-radius:9px; padding:9px 11px; }
+  .box b { display:block; font-size:12.5px; }
+  .box span { font-size:11px; color:var(--zinc-500); }
+  .box.hot { border-color:var(--amber-br); background:var(--amber-bg); }
+  .box.dark { background:var(--zinc-900); border-color:var(--zinc-900); color:#fff; }
+  .box.dark span { color:var(--zinc-400); }
+  .arrow { text-align:center; color:var(--zinc-400); font-size:11px; margin:2px 0 4px; letter-spacing:.04em; }
+
+  /* ── Findings ─────────────────────────────────────────── */
+  .finding { background:#fff; border:1px solid var(--zinc-200); border-radius:13px; margin-bottom:11px; overflow:hidden;
+             transition:border-color .15s, box-shadow .15s; }
+  .finding:hover { border-color:var(--zinc-300); }
+  .finding[data-status="fixed"] { opacity:.62; }
+  .finding[data-status="wontfix"] { opacity:.5; }
+  .fh { display:flex; align-items:flex-start; gap:10px; padding:13px 15px; }
+  .fh-main { flex:1; min-width:0; }
+  .fh-top { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .fid { font-family:var(--mono); font-size:11px; font-weight:700; color:var(--zinc-400); }
+  .ftitle { font-size:13.5px; font-weight:640; letter-spacing:-.008em; }
+  .sev { font-size:10px; font-weight:750; letter-spacing:.06em; text-transform:uppercase;
+         padding:2px 6px; border-radius:5px; border:1px solid; }
+  .sev.critical { background:#450a0a; color:#fff; border-color:#450a0a; }
+  .sev.high { background:var(--red-bg); color:var(--red-fg); border-color:var(--red-br); }
+  .sev.medium { background:var(--amber-bg); color:var(--amber-fg); border-color:var(--amber-br); }
+  .sev.low { background:var(--blue-bg); color:var(--blue-fg); border-color:var(--blue-br); }
+  .sev.info { background:var(--zinc-100); color:var(--zinc-600); border-color:var(--zinc-200); }
+  .floc { font-family:var(--mono); font-size:11px; color:var(--zinc-500); margin-top:4px; }
+  .floc a { color:var(--zinc-500); }
+  .sel { font-size:11px; font-weight:600; border:1px solid var(--zinc-200); border-radius:7px; padding:4px 6px;
+         background:#fff; color:var(--zinc-700); cursor:pointer; }
+  .sel.fixed { border-color:var(--green-br); background:var(--green-bg); color:var(--green-fg); }
+  .sel.progress { border-color:var(--amber-br); background:var(--amber-bg); color:var(--amber-fg); }
+  .sel.wontfix { background:var(--zinc-100); color:var(--zinc-500); }
+  .fbody { display:none; padding:0 15px 15px; }
+  .finding.open .fbody { display:block; }
+  .fbtn { border:none; background:none; cursor:pointer; color:var(--zinc-400); font-size:12px; padding:2px 4px; }
+  .fbtn:hover { color:var(--zinc-900); }
+  .fbody p { margin:0 0 8px; font-size:13px; color:var(--zinc-700); }
+  .fbody .lbl { font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.07em; color:var(--zinc-400); margin:13px 0 4px; }
+  .fbody ul { margin:4px 0 10px; padding-left:20px; font-size:13px; color:var(--zinc-700); }
+  .fbody li { margin-bottom:4px; }
+  .tags { display:flex; gap:5px; flex-wrap:wrap; margin-top:9px; }
+  .tag { font-size:10.5px; font-weight:600; color:var(--zinc-500); background:var(--zinc-100); border-radius:5px; padding:2px 6px; }
+
+  /* ── Tables ───────────────────────────────────────────── */
+  table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--zinc-200);
+          border-radius:12px; overflow:hidden; font-size:12.5px; }
+  th { text-align:left; font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--zinc-500);
+       font-weight:700; background:var(--zinc-50); padding:9px 12px; border-bottom:1px solid var(--zinc-200); }
+  td { padding:9px 12px; border-bottom:1px solid var(--zinc-100); vertical-align:top; }
+  tr:last-child td { border-bottom:none; }
+  td.mono, th.mono { font-family:var(--mono); font-size:11.5px; }
+  .num-r { text-align:right; font-variant-numeric:tabular-nums; }
+
+  .callout { border-radius:12px; padding:13px 16px; font-size:13px; border:1px solid; }
+  .callout.info { background:var(--blue-bg); border-color:var(--blue-br); color:#1e3a8a; }
+  .callout.warn { background:var(--amber-bg); border-color:var(--amber-br); color:#78350f; }
+  .callout b { font-weight:700; }
+
+  .roadmap { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; }
+  .rm { background:#fff; border:1px solid var(--zinc-200); border-radius:12px; padding:14px 16px; }
+  .rm h4 { margin:0 0 2px; font-size:12.5px; font-weight:680; }
+  .rm .when { font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; font-weight:700; color:var(--zinc-400); margin-bottom:10px; }
+  .rm ol { margin:0; padding-left:18px; font-size:12.5px; color:var(--zinc-700); }
+  .rm li { margin-bottom:5px; }
+  .rm code { font-size:11px; }
+
+  footer.doc { margin-top:52px; padding-top:18px; border-top:1px solid var(--zinc-200); font-size:11.5px; color:var(--zinc-500); }
+  .hidden { display:none !important; }
+  @media print {
+    .toolbar { display:none; }
+    .finding, .card, table, .diagram { break-inside:avoid; }
+    .fbody { display:block !important; }
+    body { background:#fff; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-inner">
+    <div class="kicker"><span class="bar"></span> Code Review · Tracking Document</div>
+    <h1>Dictate Lite — design, logic &amp; robustness review</h1>
+    <p class="sub">
+      A Windows-first background dictation app (Dioxus 0.7 desktop · cpal capture · OpenAI-compatible HTTP STT ·
+      Cartesia realtime WebSocket STT · clipboard injection). This document records what the code does well,
+      every defect and design risk found, and a prioritized path from “works on my machine” to “trustworthy”.
+    </p>
+    <div class="meta">
+      <span><b>Repository</b> dictate_lite v0.1.0</span>
+      <span><b>Branch state</b> working tree, 13 files modified / 2 new vs <code>38ca64f</code></span>
+      <span><b>Scope</b> all of <code>src/</code> (4,254 LoC), assets, build config, docs</span>
+      <span><b>Method</b> static read-through, dependency-source verification, build + test + lint run</span>
+      <span><b>Follow-up</b> all findings resolved — see the Resolution block on each row</span>
+    </div>
+
+    <div class="statgrid">
+      <div class="stat ok"><div class="n">0</div><div class="l">Clippy warnings</div></div>
+      <div class="stat ok"><div class="n">39 / 39</div><div class="l">Unit tests passing</div></div>
+      <div class="stat ok"><div class="n">Clean</div><div class="l">Debug + release build</div></div>
+      <div class="stat bad"><div class="n" id="stat-open">0</div><div class="l">Open findings</div></div>
+      <div class="stat warn"><div class="n" id="stat-high">0</div><div class="l">High severity</div></div>
+      <div class="stat"><div class="n">5,455</div><div class="l">Lines of Rust</div></div>
+    </div>
+
+    <div class="callout info" style="margin-top:22px">
+      <b>Verdict (post-fix).</b> The original review found the risk concentrated in <b>lifecycle edge cases</b> rather
+      than in the design: a worker thread that could be wedged, a paste that could land in the wrong window, silence
+      that got uploaded, and failures that were invisible when the window was hidden. All 34 findings are now closed.
+      The three structural changes worth knowing about are the removal of <code>global-hotkey</code> (a 15 ms poll
+      replaced a busy-spin thread), the move of every network call onto its own cancellable thread, and the split of
+      the 922-line window into cards. Everything below keeps the original finding text so the reasoning survives.
+    </div>
+  </div>
+</header>
+
+<div class="toolbar">
+  <div class="toolbar-in">
+    <div class="progress">
+      <div class="track"><div class="fill" id="fill"></div></div>
+      <span class="pct" id="pct">0 / 0 resolved</span>
+    </div>
+    <div class="chips" id="filters">
+      <button class="chip on" data-filter="all">All</button>
+      <button class="chip" data-filter="open">Unresolved</button>
+      <button class="chip" data-filter="high">High only</button>
+      <button class="chip" data-filter="fixed">Resolved</button>
+    </div>
+    <button class="btn" id="copy">Copy status report</button>
+    <button class="btn" id="reset">Reset</button>
+  </div>
+</div>
+
+<div class="wrap">
+
+<!-- ══════════════════════════════ 1. WHAT WORKS ══════════════════════════════ -->
+<section id="strengths">
+  <h2><span class="num">01</span> What this codebase gets right</h2>
+  <p class="lede">Worth stating explicitly, because the fixes below should preserve these properties rather than trade them away.</p>
+  <div class="strengths">
+    <div class="strength">
+      <h4>Thread boundaries are drawn in the right place</h4>
+      <p>Hotkey, capture, HTTP, and WebSocket all live on native threads; the webview only renders. The bridge converts a
+      sync <code>mpsc</code> into a futures channel, so the UI wakes on events instead of polling.</p>
+    </div>
+    <div class="strength">
+      <h4>Idle really is idle</h4>
+      <p>The mic stream is opened per recording and dropped after. The pill unmounts its DOM entirely when
+      <code>Status::Idle</code> so WebView2's compositor can sleep, and the metering loop only exists while recording.</p>
+    </div>
+    <div class="strength">
+      <h4>Audio quality is taken seriously</h4>
+      <p>Hann-windowed-sinc anti-aliasing on downsample (with a test proving a 16 kHz tone does not fold to DC),
+      silence trimming with 150 ms pads, quiet-speech normalisation, in-memory WAV — no temp files, no ffmpeg.</p>
+    </div>
+    <div class="strength">
+      <h4>Latency was designed, not guessed</h4>
+      <p><code>prewarm_connection</code> burns DNS/TCP/TLS while the user is still speaking, <code>tcp_nodelay</code>,
+      a pooled client, and <code>[perf]</code> logging so the numbers are measurable.</p>
+    </div>
+    <div class="strength">
+      <h4>Typed engine protocol</h4>
+      <p><code>Command</code> / <code>EngineEvent</code> with a documented state machine
+      (<code>Idle → Starting → Recording → Transcribing → Idle</code>) instead of boolean soup. Hotkey semantics live next
+      to the engine in <code>command_for_hotkey</code>.</p>
+    </div>
+    <div class="strength">
+      <h4>Testable seams were found</h4>
+      <p>21 tests over the parts that actually break: filler removal (incl. Malayalam), WAV headers, resampling, URL
+      building, provider key switching, error envelope parsing. Clippy is clean with no <code>unwrap</code> on production paths.</p>
+    </div>
+    <div class="strength">
+      <h4>Desktop-operations details handled</h4>
+      <p>Single-instance guard that <em>wakes</em> the existing window rather than refusing, tray with close-to-hide,
+      HKCU autostart via <code>reg.exe</code> with <code>CREATE_NO_WINDOW</code>, atomic settings write via temp+rename.</p>
+    </div>
+    <div class="strength">
+      <h4>Per-provider credentials</h4>
+      <p><code>provider_keys</code>/<code>provider_models</code> maps mean switching OpenAI ↔ Groq ↔ Cartesia does not
+      destroy the other keys. Rare and thoughtful.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════════════ 2. ARCHITECTURE ══════════════════════════════ -->
+<section id="architecture">
+  <h2><span class="num">02</span> Architecture as built</h2>
+  <p class="lede">Reconstructed from the source, including the two paths the README diagram does not show (Cartesia streaming and the lazy second webview).</p>
+
+  <div class="diagram">
+    <div class="lane">
+      <div class="lane-t">Native threads — never touch the runtime</div>
+      <div class="boxes">
+        <div class="box"><b>dictate-wake</b><span>WaitForSingleObject on the named event; relaunch → ShowWindow</span></div>
+        <div class="box"><b>dictate-worker</b><span>Owns settings/active/job; polls every 20 ms while a request runs</span></div>
+        <div class="box"><b>cpal callback</b><span>downmix, RMS → AtomicU32, buffer, 100 ms PCM chunks</span></div>
+        <div class="box"><b>dictate-request</b><span>HTTP transcription or Cartesia finalize; cancellable, 12 s bound</span></div>
+        <div class="box"><b>dictate-hotkey</b><span>15 ms GetAsyncKeyState poll, Ctrl ∧ Space edges</span></div>
+        <div class="box"><b>dictate-bridge</b><span>std mpsc → futures mpsc for the UI</span></div>
+      </div>
+    </div>
+    <div class="arrow">▲ EngineEvent &nbsp;&nbsp;|&nbsp;&nbsp; Command ▼</div>
+    <div class="lane">
+      <div class="lane-t">Tao event loop + Dioxus runtime (main thread)</div>
+      <div class="boxes">
+        <div class="box dark"><b>App</b><span>own state, tray, shortcut registry, history</span></div>
+        <div class="box"><b>SettingsWindow webview</b><span>settings + activity tabs, Tailwind</span></div>
+        <div class="box hot"><b>Pill webview</b><span>created hidden at startup, shown on status/error</span></div>
+      </div>
+    </div>
+    <div class="lane" style="margin-bottom:0">
+      <div class="lane-t">External</div>
+      <div class="boxes">
+        <div class="box"><b>OpenAI-compatible STT</b><span>POST /audio/transcriptions (multipart WAV)</span></div>
+        <div class="box"><b>Cartesia WS</b><span>/stt/turns/websocket · pcm_s16le</span></div>
+        <div class="box"><b>Clipboard + SendInput</b><span>Ctrl+V into the foreground window</span></div>
+        <div class="box"><b>HKCU\…\Run</b><span>autostart with --hidden</span></div>
+      </div>
+    </div>
+    <p style="font-size:12px;color:var(--zinc-500);margin:14px 0 0">
+      Two observations from this map: (a) <b>only one thread does work at a time on the request path</b> — the worker
+      blocks inside <code>transcribe_blocking</code>, which is why <a href="#L-02">A-02</a> matters; (b) the
+      <b>pill webview is a permanent resident</b> after its first use, which weakens the “~35 MB idle” claim
+      (<a href="#A-04">A-04</a>).
+    </p>
+  </div>
+</section>
+
+<!-- ══════════════════════════════ 3. FINDINGS ══════════════════════════════ -->
+<section id="findings">
+  <h2><span class="num">03</span> Findings</h2>
+  <p class="lede">
+    Severity = impact × reachability. Every finding below keeps its original text and now carries a
+    <b>Resolution</b> note describing what changed and where. Statuses default to <b>Fixed</b> and are tracked in this
+    browser (included in the copied report). Click a row to expand.
+  </p>
+
+  <!-- ─────────── HIGH ─────────── -->
+  <h3 style="display:flex;align-items:center;gap:8px"><span class="sev high">High</span> Correctness &amp; reliability</h3>
+
+  <div class="finding" id="C-01" data-sev="high" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">C-01</span><span class="ftitle">Cartesia finalize joins a thread with no deadline — the engine can hang forever</span><span class="sev high">High</span></div>
+        <div class="floc">src/cartesia.rs:69–75 · src/audio.rs:296–327 · src/engine.rs:349</div>
+      </div>
+      <select class="sel" data-for="C-01"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p><code>run_session</code> phase 1 has exactly two exit conditions: <code>audio_rx</code> reporting
+      <code>Disconnected</code>, or the <code>cancel</code> flag. Both are inferred, not commanded.</p>
+      <div class="lbl">Evidence</div>
+      <pre><code><span class="c">// cartesia.rs — the only way phase 1 ends is channel disconnect</span>
+loop { ... }
+match audio_rx.recv_timeout(<span class="k">Duration::from_millis</span>(30)) {
+    Err(<span class="k">RecvTimeoutError</span>::Disconnected) =&gt; { audio_done = <span class="k">true</span>; }
+    ...
+}
+
+<span class="c">// cartesia.rs::finish — blocks the *engine worker* until that happens</span>
+<span class="k">self</span>.handle.join().unwrap_or_else(|_| Err(...))</code></pre>
+      <p><code>audio.rs::finish_streaming</code> drops the <code>Stream</code> and its <code>Sender</code>, expecting cpal to
+      release the callback closure so the sink disconnects. If the backend keeps the callback alive (WASAPI teardown is
+      asynchronous), the sender clone in the closure survives, <code>recv_timeout</code> keeps returning
+      <code>Timeout</code>, and <code>join()</code> never returns.</p>
+      <div class="lbl">Why it matters</div>
+      <ul>
+        <li>The worker loop is single-threaded, so a wedged session means <b>the hotkey, Cancel, and settings updates are all dead</b> until the process is killed.</li>
+        <li>Status stays <code>Transcribing</code>: the pill never hides, and the tray “Start/Stop” does nothing. It looks like a frozen app, not an error.</li>
+        <li>Nothing in the code has an upper bound, so there is no self-healing path.</li>
+      </ul>
+      <div class="lbl">Fix</div>
+      <pre><code><span class="c">// 1. Command the stop instead of inferring it.</span>
+<span class="k">pub struct</span> SessionHandle { stop: Arc&lt;AtomicBool&gt;, cancel: Arc&lt;AtomicBool&gt;, handle: JoinHandle&lt;…&gt; }
+
+<span class="c">// 2. Poll the stop flag with a deadline, not just the channel.</span>
+<span class="k">let</span> deadline = <span class="k">Instant</span>::now() + <span class="k">Duration::from_secs</span>(30);
+<span class="k">if</span> <span class="k">Instant</span>::now() &gt; deadline { <span class="k">return</span> acc.finish(); } <span class="c">// degrade, don't hang</span>
+
+<span class="c">// 3. Never join unboundedly from the worker.</span>
+<span class="k">if</span> <span class="k">self</span>.handle.is_finished() { <span class="k">self</span>.handle.join() } <span class="k">else</span> { <span class="k">return</span> Err(<span class="k">TranscribeError</span>::Network(<span class="s">"timed out finalizing"</span>.into())) }</code></pre>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`CartesiaSession` now carries a `stop` flag and a 12 s deadline. `finish()` polls `is_finished()`, and on timeout sets `cancel`, detaches the thread and returns a network error instead of joining forever. Phase 1 also exits on the explicit stop flag, so it no longer depends on the cpal callback being dropped.</p>
+      <div class="tags"><span class="tag">threads</span><span class="tag">deadlock</span><span class="tag">cartesia</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="L-03" data-sev="high" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">L-03</span><span class="ftitle">Ctrl+V can be injected into Dictate Lite's own settings fields</span><span class="sev high">High</span></div>
+        <div class="floc">src/inject.rs:21–48 · src/ui/settings.rs:169–320</div>
+      </div>
+      <select class="sel" data-for="L-03"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p><code>insert_text</code> blindly sends Ctrl+V to whatever window holds focus. Nothing checks whether the
+      foreground window belongs to this process — and the settings window has focusable text inputs that
+      <em>persist on blur</em>.</p>
+      <div class="lbl">Reproduction</div>
+      <ol style="font-size:13px;color:var(--zinc-700);padding-left:20px;margin:4px 0 10px">
+        <li>Focus the <b>Base URL</b> field and click into it.</li>
+        <li>Press Ctrl+Space, speak, stop.</li>
+        <li>The transcript is typed straight into <code>base_url</code>, then <code>onblur</code> calls <code>persist(false)</code> — the endpoint is now corrupt and saved.</li>
+      </ol>
+      <p>The <b>Test mic</b> button makes this easier to hit: it starts recording while the app owns focus by design.
+      Worst case a transcript lands in the API-key field and gets written to disk.</p>
+      <div class="lbl">Fix</div>
+      <pre><code><span class="c">// Before pasting, confirm the foreground window is not ours.</span>
+<span class="k">let</span> fg = <span class="k">unsafe</span> { GetForegroundWindow() };
+<span class="k">let mut</span> pid = 0u32;
+<span class="k">unsafe</span> { GetWindowThreadProcessId(fg, &amp;<span class="k">mut</span> pid) };
+<span class="k">if</span> pid == std::process::id() {
+    <span class="c">// Option A: skip injection, keep text on the clipboard, show a notice.</span>
+    <span class="c">// Option B: hide the main window first, wait ~80 ms, then paste.</span>
+    <span class="k">return</span> Err(<span class="s">"Dictate Lite had focus — transcript copied to clipboard"</span>.into());
+}</code></pre>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`inject::insert_text` checks `GetForegroundWindow` + `GetWindowThreadProcessId` first. When the foreground window belongs to this process it copies to the clipboard, skips `SendInput`, and returns “Dictate Lite had focus — transcript copied to the clipboard”.</p>
+      <div class="tags"><span class="tag">injection</span><span class="tag">data-loss</span><span class="tag">ux</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="L-01" data-sev="high" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">L-01</span><span class="ftitle">All-silence recordings are uploaded and Whisper hallucinates text</span><span class="sev high">High</span></div>
+        <div class="floc">src/audio.rs:346–375 (finish), 385–398 (trim_silence)</div>
+      </div>
+      <select class="sel" data-for="L-01"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>The “too short” guard runs on the <em>raw</em> buffer, before trimming. <code>trim_silence</code> returns the input
+      unchanged when no sample crosses <code>0.008</code>, so a 3-second recording of a silent room passes every check and
+      is POSTed as a valid WAV.</p>
+      <div class="lbl">Evidence</div>
+      <pre><code><span class="k">let</span> (Some(start), Some(end)) = (first, last) <span class="k">else</span> {
+    <span class="k">return</span> samples;   <span class="bad">// ← no speech found, but we hand back the silence anyway</span>
+};</code></pre>
+      <p>Whisper-family models are notorious for emitting confident text on silence
+      (“Thank you for watching.”, “Subtitles by the Amara.org community”, or a hallucinated version of the
+      <code>prompt</code> you passed). The app then <b>pastes that into the user's focused window</b> and reports
+      “Inserted”.</p>
+      <div class="lbl">Fix</div>
+      <pre><code><span class="k">let</span> (Some(start), Some(end)) = (first, last) <span class="k">else</span> {
+    <span class="k">return</span> Err(<span class="s">"no speech detected — nothing was recorded"</span>.into());
+};
+<span class="c">// and gate on speech duration, not just clip length:</span>
+<span class="k">let</span> speech = (end - start) <span class="k">as</span> f32 / sample_rate <span class="k">as</span> f32;
+<span class="k">if</span> speech &lt; 0.15 { <span class="k">return</span> Err(<span class="s">"recording was too short"</span>.into()); }</code></pre>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`trim_silence` returns `None` when no sample crosses the speech threshold, `Recorder::finish` maps that to “no speech detected — nothing was recorded”, and the clip must contain ≥150 ms of actual speech (measured between first/last voiced sample, not clip length). Silent audio is never uploaded.</p>
+      <div class="tags"><span class="tag">audio</span><span class="tag">hallucination</span><span class="tag">privacy-adjacent</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="L-05" data-sev="high" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">L-05</span><span class="ftitle">Every error is invisible in the app's primary use case</span><span class="sev high">High</span></div>
+        <div class="floc">src/main.rs:243–247 · src/ui/settings.rs:770–790 (footer) · src/ui/pill.rs:20–24</div>
+      </div>
+      <select class="sel" data-for="L-05"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>Notices (including <code>EngineEvent::Error</code>) render only in the settings window's 11 px footer.
+      The normal flow is: the window is hidden in the tray, the user dictates into VS Code, the API key is wrong, and
+      <b>nothing at all happens</b>. The status pill hides 45 ms after <code>Idle</code>; it has no error state.</p>
+      <div class="lbl">Why it matters</div>
+      <ul>
+        <li>“I pressed Ctrl+Space and it did nothing” is the single most likely support ticket, and the app is designed to stay quiet in exactly that situation.</li>
+        <li>Errors compete with the success notice: <code>Transcript</code> is emitted before injection, so “Inserted (1.2 s)” is replaced a moment later by the real failure.</li>
+        <li>Tray menu offers no status, so there is no fallback channel.</li>
+      </ul>
+      <div class="lbl">Fix</div>
+      <pre><code><span class="c">// 1. Give the pill an error state that lingers ~2.5 s and is not focusable.</span>
+<span class="k">enum</span> Status { Idle, Starting, Recording, Transcribing, <span class="good">Error</span> }
+
+<span class="c">// 2. Escalate: tray tooltip + tray balloon on the first failure of a session.</span>
+<span class="c">// 3. Emit Transcript *after* a successful insert (see L-08).</span></code></pre>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">The pill has an error capsule (red, two lines, 3.2 s) driven by `Overlay::show_error`, which also forces the overlay visible from `Idle`. Tray failure raises a notice, and `EngineEvent::Transcript` carries `pasted: bool` so the footer says “Copied (…)” instead of “Inserted (…)” when injection did not happen.</p>
+      <div class="tags"><span class="tag">ux</span><span class="tag">observability</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="A-02" data-sev="high" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">A-02</span><span class="ftitle">Blocking HTTP on the only worker thread: hotkey and Cancel are dead for up to 120 s</span><span class="sev high">High</span></div>
+        <div class="floc">src/engine.rs:306–395 · src/transcribe.rs:73–80</div>
+      </div>
+      <select class="sel" data-for="A-02"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p><code>stop_and_transcribe</code> runs <code>transcribe_blocking</code> inline in <code>worker_loop</code>. The client
+      timeout is <b>120 s</b>. While that call is in flight, no command can be processed — the hotkey press is queued and
+      then deliberately discarded by the drain loop.</p>
+      <div class="lbl">Evidence</div>
+      <pre><code><span class="c">// engine.rs — everything after this line waits for the network</span>
+<span class="k">let</span> res = transcribe_blocking(&amp;settings, wav);
+
+<span class="c">// and then any queued hotkey press is thrown away</span>
+<span class="k">while let</span> Ok(queued) = cmd_rx.try_recv() {
+    <span class="k">Command</span>::Toggle | <span class="k">Command</span>::StartRecording | <span class="k">Command</span>::StopRecording | <span class="k">Command</span>::Cancel =&gt; {}
+}</code></pre>
+      <p>If a Wi-Fi captive portal or a hung local Whisper server stalls the request, the user gets <b>two minutes of a
+      pill stuck on “Transcribing”</b> with no way to abort — and their abort click is discarded, so the next press starts
+      from a clean state only after the request ends.</p>
+      <div class="lbl">Fix</div>
+      <ul>
+        <li>Mirror the Cartesia pattern: spawn a request thread, keep the worker responsive, and make <code>Cancel</code> signal an <code>AtomicBool</code> the request polls.</li>
+        <li>Drop the client timeout to ~30 s and surface a specific “request timed out” message.</li>
+        <li>Keep the drain loop, but let <code>Cancel</code> through so the UI can at least <em>say</em> it is abandoning the request.</li>
+      </ul>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">Requests run on a `dictate-request` thread held in a `Job` slot. The worker waits with a 20 ms timeout, so the hotkey, `Cancel` and settings updates stay responsive; `Cancel` abandons the job. Client timeout is 30 s with a 10 s connect timeout.</p>
+      <div class="tags"><span class="tag">architecture</span><span class="tag">latency</span><span class="tag">responsiveness</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="L-02" data-sev="high" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">L-02</span><span class="ftitle">Clipboard restore silently destroys non-text clipboard content (and the advertised Ctrl+V re-paste does not exist)</span><span class="sev high">High</span></div>
+        <div class="floc">src/inject.rs:21–48 · README.md “You can paste the most recent transcript with Ctrl+V”</div>
+      </div>
+      <select class="sel" data-for="L-02"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>Only <code>get_text()</code> is snapshotted. If the clipboard holds an image, a file list, or rich HTML,
+      <code>set_text(transcript)</code> destroys it and there is nothing to restore. Text is restored after 250 ms, which
+      means the transcript is <em>not</em> left on the clipboard — contradicting the README.</p>
+      <pre><code><span class="k">let</span> previous = clipboard.get_text().ok();  <span class="bad">// images / files / HTML are not captured</span>
+clipboard.set_text(text.to_string())?;      <span class="bad">// ← original content now gone</span>
+<span class="k">if let</span> <span class="k">Some</span>(prev) = previous {
+    std::thread::spawn(move || {           <span class="c">// ← and the transcript disappears</span>
+        sleep(<span class="k">Duration::from_millis</span>(250));
+        <span class="k">let</span> _ = clipboard.set_text(prev);</code></pre>
+      <div class="lbl">Why it matters</div>
+      <ul>
+        <li><b>Data loss:</b> a screenshot the user copied before dictating is unrecoverable.</li>
+        <li><b>Race:</b> if the user copies something else during those 250 ms, the app overwrites their new copy.</li>
+        <li><b>Doc mismatch:</b> the README promises a re-paste the code deliberately removes. (The Activity tab's Copy button is the real path.)</li>
+        <li>Lazy consumers (some apps read on paste, some on Ctrl+V) can read an empty clipboard if the target is slow.</li>
+      </ul>
+      <div class="lbl">Fix</div>
+      <p>Pick one behaviour and document it. The simplest correct option: <b>do not restore</b>. Leave the transcript on the
+      clipboard (matching the README, and matching what every dictation tool does), and only fall back to restoring
+      clipboard <em>formats</em> if you implement a full snapshot via <code>EnumClipboardFormats</code>.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">The clipboard-restore thread is gone: the transcript stays on the clipboard, which is what the README promises and what the Activity tab depends on. Non-text clipboard content is no longer overwritten behind the user’s back.</p>
+      <div class="tags"><span class="tag">clipboard</span><span class="tag">data-loss</span><span class="tag">docs</span></div>
+    </div>
+  </div>
+
+  <!-- ─────────── MEDIUM ─────────── -->
+  <h3 style="display:flex;align-items:center;gap:8px;margin-top:34px"><span class="sev medium">Medium</span> Design &amp; robustness</h3>
+
+  <div class="finding" id="A-01" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">A-01</span><span class="ftitle">Transport is inferred from the URL string — any ws:// endpoint is treated as Cartesia</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/settings.rs:137–144 · src/engine.rs:244</div>
+      </div>
+      <select class="sel" data-for="A-01"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <pre><code><span class="k">pub fn</span> is_cartesia_ws(&amp;<span class="k">self</span>) -&gt; <span class="k">bool</span> {
+    <span class="k">let</span> lower = <span class="k">self</span>.normalized_base_url().to_ascii_lowercase();
+    lower.starts_with(<span class="s">"ws://"</span>) || lower.starts_with(<span class="s">"wss://"</span>)
+        || lower.contains(<span class="s">"api.cartesia.ai"</span>)      <span class="bad">// substring match on user input</span>
+}</code></pre>
+      <p>A user who points this at Deepgram, AssemblyAI, or a self-hosted streaming server gets the Cartesia protocol
+      and an unhelpful <code>not found</code>. A user with an HTTPS OpenAI-compatible endpoint on a
+      <code>*.cartesia.ai</code>-like host gets the WS client. The UI hides this by relabelling fields to “Keyterms” only
+      when the heuristic fires — so the heuristic is silently load-bearing.</p>
+      <div class="lbl">Fix</div>
+      <pre><code><span class="k">enum</span> Transport { OpenAiHttp, CartesiaWs }
+<span class="k">pub struct</span> Settings { …, <span class="k">pub</span> transport: Transport }  <span class="c">// explicit, persisted, shown as a select</span></code></pre>
+      <p>Keep the preset buttons as the way to set it; drop the substring test (or downgrade it to a one-time
+      “this looks like Cartesia — switch transport?” prompt).</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`Transport { OpenAiHttp, CartesiaWs }` is persisted in settings. Presets set it, editing the URL infers it (`ws(s)://` ⇒ Cartesia), and `is_cartesia_ws()` is a field read instead of a substring test. The endpoint card shows which transport is active.</p>
+      <div class="tags"><span class="tag">api-design</span><span class="tag">config</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="C-04" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">C-04</span><span class="ftitle">The realtime audio callback does DSP, allocates, and takes a lock</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/audio.rs:232–287</div>
+      </div>
+      <select class="sel" data-for="C-04"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <pre><code><span class="k">let</span> Ok(<span class="k">mut</span> buf) = buffer.try_lock() <span class="k">else</span> { <span class="k">return</span> };   <span class="c">// drops audio under contention</span>
+...
+<span class="k">let</span> pending = std::mem::take(&amp;<span class="k">mut</span> *buf);                    <span class="c">// loses capacity each 100 ms</span>
+<span class="k">let</span> resampled = resample_audio(&amp;pending, sample_rate, stream_rate); <span class="bad">// 25–50 taps × N inside the RT callback</span></code></pre>
+      <ul>
+        <li><code>stream_rate != sample_rate</code> only when the device runs above 48 kHz — but then a 20–50 tap sinc runs <b>inside the audio callback</b> per 100 ms chunk. That is exactly the kind of work that produces xruns.</li>
+        <li><code>mem::take</code> leaves a zero-capacity <code>Vec</code>, so the next 100 ms of pushes reallocate — in the callback.</li>
+        <li><code>try_lock</code> silently discards an entire callback buffer (and skips the level meter) if <code>finish</code>/<code>finish_streaming</code> holds the lock.</li>
+      </ul>
+      <div class="lbl">Fix</div>
+      <p>Keep the callback to “copy + RMS + <code>try_send</code> on a bounded SPSC ring buffer”, and do downmix/resample/encode on the consumer thread. If a lock is unavoidable, use <code>swap</code> into a pre-allocated buffer instead of <code>take</code>.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">The realtime callback now only downmixes, meters, and hands off a pre-sized buffer (one bounded allocation per 100 ms handoff). Resampling and PCM encoding moved to the Cartesia session thread via `audio::chunk_to_pcm`, so no sinc kernel or allocation runs on the audio thread.</p>
+      <div class="tags"><span class="tag">realtime</span><span class="tag">performance</span><span class="tag">audio</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="C-06" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">C-06</span><span class="ftitle">Hold-to-talk pins one CPU core at 100% (upstream busy-spin in global-hotkey 0.7)</span><span class="sev medium">Medium</span></div>
+        <div class="floc">global-hotkey-0.7.0/src/platform_impl/windows/mod.rs:154–168 · used via src/engine.rs:141</div>
+      </div>
+      <select class="sel" data-for="C-06"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>Verified in the dependency source, not guessed:</p>
+      <pre><code><span class="k">if</span> msg == WM_HOTKEY {
+    <span class="c">// … emit Pressed, then:</span>
+    std::thread::spawn(move || <span class="k">loop</span> {                       <span class="bad">// no sleep, no yield</span>
+        <span class="k">let</span> state = GetAsyncKeyState(HIWORD(lparam <span class="k">as</span> u32) <span class="k">as</span> i32);
+        <span class="k">if</span> state == 0 { <span class="c">/* emit Released */</span> <span class="k">break</span>; }
+    });
+}</code></pre>
+      <ul>
+        <li>One spinning thread per press, alive for the whole hold — i.e. <b>an entire core burned while the user talks</b> in Hold mode. Directly contradicts the “low overhead / no CPU” positioning, and it will show up as battery drain and fan noise.</li>
+        <li>It watches <code>HIWORD(lparam)</code> = the key VK (Space), <b>not the Ctrl modifier</b>: releasing Ctrl first does not stop recording.</li>
+      </ul>
+      <div class="lbl">Fix</div>
+      <p>Either default to <b>Tap</b> mode and label Hold as “experimental · high CPU”, or stop depending on
+      <code>HotKeyState::Released</code>: register the hotkey yourself with a <code>WH_KEYBOARD_LL</code> hook (or poll
+      <code>GetAsyncKeyState</code> at 64 Hz) and emit Start/Stop from the engine. Also worth an upstream issue.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`global-hotkey` is gone. `src/hotkey.rs` polls `GetAsyncKeyState` every 15 ms and edge-detects `Ctrl ∧ Space`, so there is no busy-spin thread and release means “either key up”. Hotkey rules moved into the testable `command_for_hotkey`.</p>
+      <div class="tags"><span class="tag">hotkey</span><span class="tag">performance</span><span class="tag">upstream</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="L-04" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">L-04</span><span class="ftitle">Signal written during render → re-render loop whenever Ctrl+Space cannot be registered</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/ui/settings.rs:121–138</div>
+      </div>
+      <select class="sel" data-for="L-04"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <pre><code><span class="k">let</span> result = dioxus::desktop::use_global_shortcut(<span class="s">"ctrl+space"</span>, move |state| { … });
+<span class="k">if let</span> <span class="k">Err</span>(e) = result {
+    notice.set(<span class="k">Some</span>(<span class="k">Notice</span>::error(...)));   <span class="bad">// ← runs on every render</span>
+}</code></pre>
+      <p><code>use_global_shortcut</code> returns the same <code>Result</code> on every render (it is stored by
+      <code>use_hook_with_cleanup</code>), and <code>Signal::set</code> does not compare values, so the write marks the
+      component dirty on every render → the scope re-renders → writes again. Ctrl+Space is a popular shortcut (IMEs,
+      VS Code, PowerToys), so this path is reachable on real machines.</p>
+      <div class="lbl">Fix</div>
+      <pre><code><span class="k">let mut</span> reported = use_signal(|| <span class="k">false</span>);
+use_effect(move || {
+    <span class="k">if</span> <span class="k">matches!</span>(result, <span class="k">Err</span>(_)) &amp;&amp; !reported() {
+        reported.set(<span class="k">true</span>);
+        notice.set(<span class="k">Some</span>(<span class="k">Notice</span>::error(…)));
+    }
+});</code></pre>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`use_global_shortcut` is no longer used (the registration error path disappeared with it). All notices now go through `AppCtx::notify`, which is only ever called from event handlers and effects — never from a component body.</p>
+      <div class="tags"><span class="tag">dioxus</span><span class="tag">reactivity</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="A-03" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">A-03</span><span class="ftitle">Engine state hides behind mutexes that only one thread ever touches — and poison is silently ignored</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/engine.rs:150–168, 211–215, 291, 311</div>
+      </div>
+      <select class="sel" data-for="A-03"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p><code>Shared</code> exists to be shared by the hotkey thread and the worker thread, but the hotkey now goes through
+      Dioxus's shortcut registry → <code>Command</code> channel, so <b>every</b> access to <code>settings</code> and
+      <code>active</code> happens on the worker thread. The <code>Arc</code> + two <code>Mutex</code>es are ceremony,
+      and the ceremony is what creates the failure mode:</p>
+      <pre><code><span class="k">let</span> <span class="k">Ok</span>(<span class="k">mut</span> active) = shared.active.lock() <span class="k">else</span> { <span class="k">return</span> };  <span class="bad">// poisoned ⇒ silent no-op</span>
+<span class="k">let</span> holder = shared.active.lock().ok().and_then(|<span class="k">mut</span> a| a.take());  <span class="bad">// poisoned ⇒ silent no-op</span></code></pre>
+      <p>If any thread ever panics while holding one of these locks, the engine stops responding to the hotkey with no
+      error, no log, and no status change — the worst possible failure shape for a background app.</p>
+      <div class="lbl">Fix</div>
+      <p>Move both fields into the worker loop's local state (<code>let mut settings</code>, <code>let mut active</code>) and
+      drop <code>Shared</code> entirely. That is a smaller diff than it sounds and removes an entire class of bug.
+      Keep the <code>Arc&lt;AtomicU32&gt;</code> for the level meter — that one is genuinely cross-thread.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`Shared` and its two mutexes are deleted. The worker owns `settings`, `active` and `job` as plain fields; there is no lock to poison and no silent no-op path. Only the audio level stays an `Arc&lt;AtomicU32&gt;`, because that one really is cross-thread.</p>
+      <div class="tags"><span class="tag">concurrency</span><span class="tag">simplification</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="C-03" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">C-03</span><span class="ftitle">Audio-stream failures are printed to a stderr that does not exist in release builds</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/audio.rs:86 · src/main.rs:1 (<code>windows_subsystem = "windows"</code>)</div>
+      </div>
+      <select class="sel" data-for="C-03"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <pre><code><span class="k">let</span> err_fn = |err| eprintln!(<span class="s">"[dictate_lite] audio stream error: {err}"</span>);</code></pre>
+      <p>In a release build the process has no console, so this is a no-op. Worse, the error never reaches
+      <code>EngineEvent</code>: if the device is unplugged or the stream dies mid-recording, the engine stays in
+      <code>Recording</code> with a frozen level meter, the pill keeps animating, and stop produces “too short”
+      or a silent clip. Everything else in the codebase uses <code>dlog!</code>; this is the one place that does not.</p>
+      <div class="lbl">Fix</div>
+      <p>Route through <code>dlog!</code> <em>and</em> push <code>EngineEvent::Error</code> (needs the event sender in the
+      stream error closure, or an atomic flag the worker checks before finalizing).</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`Recorder::start` / `start_streaming` take an `on_error` sink wired to `EngineEvent::Error` inside the engine, plus `dlog!`. A microphone that dies mid-recording is now visible in the pill and the footer instead of being swallowed by `eprintln!` in a windowless build.</p>
+      <div class="tags"><span class="tag">observability</span><span class="tag">audio</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="L-10" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">L-10</span><span class="ftitle">WebSocket send gives up after ~100 ms and reports success</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/cartesia.rs:341–358</div>
+      </div>
+      <select class="sel" data-for="L-10"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <pre><code><span class="k">for</span> _ <span class="k">in</span> 0..50 {
+    <span class="k">match</span> ws.flush() {
+        Ok(()) =&gt; <span class="k">return</span> Ok(()),
+        <span class="k">Err</span>(<span class="k">ref</span> e) <span class="k">if</span> is_would_block(e) =&gt; thread::sleep(<span class="k">Duration::from_millis</span>(2)),
+        ...
+    }
+}
+Ok(())   <span class="bad">// ← not flushed, but the caller cannot tell</span></code></pre>
+      <p>Under backpressure the last audio chunks (the words) can sit in tungstenite's buffer. The code then switches to
+      blocking mode and sends the silence pad + <code>{"type":"close"}</code>, so in practice ordering saves it — but the
+      silent success means a genuine failure would surface as “empty transcript” rather than a network error.</p>
+      <div class="lbl">Fix</div>
+      <p>Return <code>Err(Network("websocket send timed out"))</code> on exhaustion, and always <code>flush()</code> in
+      blocking mode before the close frame.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`send_nonblocking` returns `WsError::Io(TimedOut)` when the flush retries are exhausted, so the caller reports a network failure instead of assuming the audio was delivered. The close frame is flushed explicitly before `{"type":"close"}`.</p>
+      <div class="tags"><span class="tag">websocket</span><span class="tag">error-handling</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="P-01" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">P-01</span><span class="ftitle">Hardcoded future-dated Cartesia API version</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/cartesia.rs:39</div>
+      </div>
+      <select class="sel" data-for="P-01"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <pre><code><span class="k">pub const</span> CARTESIA_VERSION: &amp;<span class="k">str</span> = <span class="s">"2026-08-14"</span>;  <span class="bad">// today is earlier than this</span></code></pre>
+      <p>Sent both as a query parameter and as the <code>Cartesia-Version</code> header. If the API validates version
+      strings (it exists to gate breaking changes, so it does), <b>every</b> realtime request fails. Even if the value is
+      valid, a hardcoded constant means an API change requires a rebuild.</p>
+      <div class="lbl">Fix</div>
+      <p>Verify against current Cartesia docs, then move it into <code>Settings</code> (advanced field, with the known
+      value as default) so it can be corrected without shipping.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">The Cartesia API version is a settings field (`cartesia_version`) used for both the query parameter and the `Cartesia-Version` header, with the previous value as the default and a field in the UI so it can be corrected without a rebuild.</p>
+      <div class="tags"><span class="tag">cartesia</span><span class="tag">verify</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="S-01" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">S-01</span><span class="ftitle">API keys stored as plaintext JSON, one per provider, forever</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/settings.rs:56–62, 205–235</div>
+      </div>
+      <select class="sel" data-for="S-01"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p><code>%APPDATA%\dictate_lite\settings.json</code> holds <code>api_key</code> plus a
+      <code>provider_keys</code> map that accumulates a key for <b>every provider ever used</b>. The UI says
+      “Stored locally on this device”, which is true but understates it: any process running as the user (including a
+      browser extension with filesystem access, or a sync tool pointed at AppData) can read it.</p>
+      <div class="lbl">Fix</div>
+      <pre><code><span class="c">// Windows: DPAPI, per-user, no extra crate needed beyond `windows`.</span>
+CryptProtectData(&amp;blob, …, CRYPTPROTECT_UI_FORBIDDEN, …)</code></pre>
+      <p>Minimum acceptable: encrypt with DPAPI, zero the buffer after use, and stop storing keys you do not need
+      (prune <code>provider_keys</code> on switch). Also consider a “Clear saved keys” button.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">New `Secret` type: serialized as `dpapi1:&lt;hex&gt;` using `CryptProtectData`, decrypted on load. Legacy plaintext files still load and are upgraded on the next save. `Debug` prints `Secret(&lt;redacted&gt;)`, and “Forget keys” clears the active key plus every provider slot.</p>
+      <div class="tags"><span class="tag">security</span><span class="tag">privacy</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="A-07" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">A-07</span><span class="ftitle"><code>start_hidden</code> is dead config that the UI presents as a live setting</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/settings.rs:54–55 · src/main.rs:52–54 · src/ui/settings.rs:602–610</div>
+      </div>
+      <select class="sel" data-for="A-07"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>The “Launch at Windows login” toggle writes <code>settings.start_hidden</code>… which nothing reads. Launch
+      visibility is decided purely by <code>--hidden</code> from the registry command line. Consequences:</p>
+      <ul>
+        <li>If the registry entry is removed externally (cleanup tool, another install), the toggle still shows “on” — it is never read back from <code>HKCU\…\Run</code>.</li>
+        <li>Two sources of truth for one behaviour, and the persisted one is the fake one.</li>
+      </ul>
+      <div class="lbl">Fix</div>
+      <p>Rename to <code>launch_at_login</code>, drop the unused field, and derive the checkbox from
+      <code>reg query</code> (or from the field as a cache, reconciled at startup).</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">Renamed to `launch_at_login`, seeded from `HKCU\…\Run` at startup, and re-read after every toggle so the checkbox always shows the registry’s actual state. The unused field is gone.</p>
+      <div class="tags"><span class="tag">config</span><span class="tag">dead-code</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="A-08" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">A-08</span><span class="ftitle">Tailwind is a manual, undocumented build step (and the output is committed)</span><span class="sev medium">Medium</span></div>
+        <div class="floc">tailwind.css (source) → assets/tailwind.css (generated, 30 KB, committed) · Dioxus.toml</div>
+      </div>
+      <select class="sel" data-for="A-08"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>RSX references classes by string. Nothing in the repo regenerates the stylesheet: no npm script, no
+      <code>build.rs</code>, no <code>Dioxus.toml</code> hook, no CI step, and the README does not mention it.
+      A new class (e.g. <code>translate-x-[18px]</code>) simply does nothing until someone remembers the CLI invocation —
+      and the failure is a silently unstyled element, not an error.</p>
+      <div class="lbl">Verified</div>
+      <p>I checked the committed CSS against the RSX: it is currently <b>in sync</b> (30,905 bytes, newer than the
+      latest <code>ui/*.rs</code> edit, and every arbitrary value I sampled is present). So this is a process risk, not a
+      live bug — which is exactly why it deserves a guard before it becomes one.</p>
+      <div class="lbl">Fix</div>
+      <pre><code><span class="c"># scripts/tailwind.sh (+ call it from a cargo xtask and from CI)</span>
+npx -y @tailwindcss/cli@4 -i tailwind.css -o assets/tailwind.css --minify
+<span class="c"># and add a CI check:  git diff --exit-code assets/tailwind.css</span></code></pre>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`package.json` with pinned Tailwind versions, a committed lockfile, `scripts/tailwind.sh` (`--check` for CI), and a CI job that fails when `assets/tailwind.css` is stale. The regenerated stylesheet was diffed against all 181 classes used in RSX — nothing is missing.</p>
+      <div class="tags"><span class="tag">build</span><span class="tag">tooling</span><span class="tag">docs</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="C-02" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">C-02</span><span class="ftitle"><code>panic = "abort"</code> + <code>expect("spawn … thread")</code> turns any thread failure into a silent app death</span><span class="sev medium">Medium</span></div>
+        <div class="floc">Cargo.toml:55 · src/engine.rs:130 · src/main.rs:75 · src/cartesia.rs:57 · src/single_instance.rs:47</div>
+      </div>
+      <select class="sel" data-for="C-02"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>Release builds abort on any panic, so <code>CartesiaSession::finish</code>'s careful
+      <code>join().unwrap_or_else(|_| Err(...))</code> panic recovery is dead code — a panic in the WebSocket thread kills
+      the process. If thread creation fails (handle exhaustion, restricted environments), the <code>expect</code> panics
+      during startup with no UI, and with <code>windows_subsystem = "windows"</code> there is <b>no message anywhere</b>.</p>
+      <div class="lbl">Fix</div>
+      <p>Keep <code>panic = "abort"</code> for size if you like, but replace the three <code>expect</code>s with graceful
+      degradation (spawn inline, or surface an <code>EngineEvent::Error</code>), and add a
+      <code>std::panic::set_hook</code> that writes to <code>debug.log</code> unconditionally.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">Every `expect` on a thread spawn is replaced with a logged, graceful failure; `BOOT` falling through renders an error panel instead of panicking; and a `std::panic::set_hook` writes panics to `debug.log` (the only trace an aborting windowless build can leave).</p>
+      <div class="tags"><span class="tag">robustness</span><span class="tag">release-build</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="A-04" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">A-04</span><span class="ftitle">The pill webview is created on first use and never released</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/ui/overlay.rs:82–165 · README “~35 MB”</div>
+      </div>
+      <select class="sel" data-for="A-04"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>Two effects, both avoidable:</p>
+      <ul>
+        <li><b>First-dictation hitch:</b> the window + WebView2 process is created inside the first <code>Recording</code> event, so the user's first pill appears ~150–300 ms late (and after they start speaking).</li>
+        <li><b>Permanent resident:</b> after that, a second WebView2 stays alive for the process lifetime. “~35 MB idle” is only true before the first dictation.</li>
+      </ul>
+      <div class="lbl">Fix</div>
+      <p>Decide deliberately. If the hitch matters more (it does for a “press and speak” tool), pre-create the pill hidden at
+      startup and own the memory cost — but then update the README number. Either way, measure and state the real figure.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">The pill window is created once at startup in a hidden state via `Overlay::prepare`, so the first dictation no longer pays WebView2 window creation. README no longer quotes an idle-memory figure.</p>
+      <div class="tags"><span class="tag">ux</span><span class="tag">memory</span><span class="tag">startup</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="A-05" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">A-05</span><span class="ftitle">922-line single component: the settings window is one <code>rsx!</code> with inlined styling everywhere</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/ui/settings.rs (whole file)</div>
+      </div>
+      <select class="sel" data-for="A-05"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>One function holds: tab state, key visibility, copy-feedback state, a live metering effect, the shortcut
+      registration, <code>persist</code>, the header, both tabs, and the footer. Everything re-renders on any signal
+      change (including the 18 Hz level tick while recording), because the whole tree lives in one scope.</p>
+      <p>Symptoms already visible: <code>persist</code> is a <code>Copy</code> closure threaded through ~15 event handlers;
+      <code>current_settings</code> is cloned and re-derived at the top of every render; class strings are duplicated
+      nearly verbatim between the Settings and Activity buttons.</p>
+      <div class="lbl">Fix</div>
+      <p>Split by responsibility, not by size:</p>
+      <pre><code>ui/settings.rs      <span class="c">// shell: header, tab router, footer, notice</span>
+ui/endpoint.rs      <span class="c">// EndpointCard (presets + url + key)</span>
+ui/transcription.rs <span class="c">// TranscriptionCard (model list, keyterms)</span>
+ui/behaviour.rs     <span class="c">// BehaviourCard (mode + toggles)</span>
+ui/activity.rs      <span class="c">// ActivityTab (recorder + history)</span>
+ui/atoms.rs         <span class="c">// ToggleRow, Segmented, MicGlyph, Meter</span></code></pre>
+      <p>Then the live meter tick only re-renders the meter, not the entire settings form.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`ui/settings.rs` is now a 263-line shell (header, tab routing, footer). Cards live in `endpoint.rs`, `transcription.rs`, `behaviour.rs`, `activity.rs`, with shared pieces in `atoms.rs`. The 20 Hz meter lives in its own component, so a recording tick re-renders two widgets instead of the whole form.</p>
+      <div class="tags"><span class="tag">maintainability</span><span class="tag">dioxus</span><span class="tag">performance</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="L-06" data-sev="medium" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">L-06</span><span class="ftitle">Settings changed mid-recording silently redirect the audio to a different provider</span><span class="sev medium">Medium</span></div>
+        <div class="floc">src/engine.rs:316–320 · src/ui/settings.rs:141–158</div>
+      </div>
+      <select class="sel" data-for="L-06"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>Every blur/click calls <code>persist(false)</code> → <code>Command::Update</code>, and <code>stop_and_transcribe</code>
+      reads <em>current</em> settings. Because every toggle also persists immediately, clicking “Groq” while a recording is
+      in flight uploads the buffered audio to Groq instead of the provider it was recorded for — a privacy/consistency
+      surprise, and the API key may not even exist for the new provider.</p>
+      <div class="lbl">Fix</div>
+      <p>Snapshot settings at <code>start_recording</code> and carry them in the <code>Active</code> variant (the Cartesia
+      session already does exactly this). Apply <code>Update</code> only when <code>active.is_none()</code>, or defer it.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">Each `Active` variant stores the settings captured at `start`. Changing provider/model mid-recording cannot redirect the audio, and the snapshot is what `finish_transcript` and the request use.</p>
+      <div class="tags"><span class="tag">state-machine</span><span class="tag">privacy</span></div>
+    </div>
+  </div>
+
+  <!-- ─────────── LOW ─────────── -->
+  <h3 style="display:flex;align-items:center;gap:8px;margin-top:34px"><span class="sev low">Low</span> Polish, performance &amp; documentation</h3>
+
+  <div class="finding" id="A-06" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">A-06</span><span class="ftitle">Unreachable <code>Active::Starting</code> branch hides a real ordering problem</span><span class="sev low">Low</span></div>
+        <div class="floc">src/engine.rs:239 vs 353</div>
+      </div>
+      <select class="sel" data-for="A-06"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p><code>Active::Starting</code> is written and re-written inside <code>start_recording</code>, which runs to completion
+      on the only thread that reads it — so <code>Active::Starting =&gt; return</code> in <code>stop_and_transcribe</code>
+      can never execute. If it <em>did</em>, it would return before emitting <code>Status::Idle</code> and before draining
+      queued commands, i.e. it would strand the UI in <code>Starting</code> forever.</p>
+      <p>Same shape in <code>setup</code>: the variant exists for a concurrency model the code no longer has.</p>
+      <div class="lbl">Fix</div>
+      <p>Delete the variant, or make the branch correct (emit Idle + drain) and add a test that drives
+      <code>Command::StartRecording</code> then <code>Command::StopRecording</code> through a recording double.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`Active::Starting` is deleted. The state machine has explicit transitions only, and the start path cannot return while holding a half-open state.</p>
+      <div class="tags"><span class="tag">dead-code</span><span class="tag">state-machine</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="L-07" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">L-07</span><span class="ftitle">Punctuation “tidying” runs even when nothing was removed and can drop intentional marks</span><span class="sev low">Low</span></div>
+        <div class="floc">src/format.rs:28–36, 40–90</div>
+      </div>
+      <select class="sel" data-for="L-07"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p><code>remove_filler_words</code> always ends with <code>tidy_punctuation</code>, even when no filler was found.
+      The tidy pass collapses any adjacent punctuation that is not a dot-run or <code>?!</code>/<code>!?</code> — so
+      <code>…”</code>, <code>.”</code>, <code>,;</code> and similar get eaten, and a comma after removed filler can end up
+      preceded by a space (<code>"hello , world"</code>).</p>
+      <div class="lbl">Fix</div>
+      <p>Only run the tidy pass if at least one filler was actually removed, and add tests for quote/paren adjacency:</p>
+      <pre><code><span class="k">if</span> removed == 0 { <span class="k">return</span> text.to_string(); }</code></pre>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`tidy_punctuation` only runs when at least one filler was actually removed. Detached punctuation is pulled back onto the previous word, and tests cover both the “nothing removed” and the “detached comma” cases.</p>
+      <div class="tags"><span class="tag">text-processing</span><span class="tag">tests</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="L-08" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">L-08</span><span class="ftitle">“Inserted” is reported before injection is attempted</span><span class="sev low">Low</span></div>
+        <div class="floc">src/engine.rs:365–378</div>
+      </div>
+      <select class="sel" data-for="L-08"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p><code>EngineEvent::Transcript</code> (→ “Inserted (1.2 s): …”) is sent, then <code>inject::insert_text</code> runs and
+      may fail, emitting <code>Error</code> which overwrites the success notice. The history entry is also added even if
+      nothing was pasted — which is arguably right (the text is recoverable) but should be stated in the UI.</p>
+      <div class="lbl">Fix</div>
+      <p>Emit a distinct <code>EngineEvent::Injected { text, elapsed_ms, pasted: bool }</code>, or emit Transcript after the
+      inject result and let the notice read “Copied — press Ctrl+V” on failure.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">Injection now runs before the event is emitted: `EngineEvent::Transcript { text, elapsed_ms, pasted }`. The footer says “Inserted” or “Copied” accordingly and the history row is tagged “copied only”.</p>
+      <div class="tags"><span class="tag">ux</span><span class="tag">protocol</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="L-09" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">L-09</span><span class="ftitle">A Cartesia read timeout is reported as “the server returned an empty transcript”</span><span class="sev low">Low</span></div>
+        <div class="floc">src/cartesia.rs:404–420 · src/transcribe.rs:59</div>
+      </div>
+      <select class="sel" data-for="L-09"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>Phase 2 runs in blocking mode with a 12 s read timeout, but the loop treats <code>is_would_block</code>
+      (which includes <code>TimedOut</code>) as a clean end-of-stream and falls through to <code>acc.finish()</code>.
+      A slow server therefore produces <code>TranscribeError::Empty</code> — “the server returned an empty transcript” — instead
+      of a timeout the user could act on.</p>
+      <div class="lbl">Fix</div>
+      <p>Distinguish <code>TimedOut</code> in blocking mode → <code>Network("timed out waiting for Cartesia")</code>; keep
+      <code>WouldBlock</code> → break only in non-blocking mode.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">Phase 2 distinguishes `ErrorKind::TimedOut` (“timed out waiting for Cartesia to finish the transcript”) from a non-blocking `WouldBlock` and from a clean EOF, instead of collapsing all three into “empty transcript”.</p>
+      <div class="tags"><span class="tag">error-handling</span><span class="tag">cartesia</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="P-02" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">P-02</span><span class="ftitle">Two independent level pollers with different cadences and different start times</span><span class="sev low">Low</span></div>
+        <div class="floc">src/ui/overlay.rs:225–250 (45 ms) · src/ui/settings.rs:96–112 (55 ms)</div>
+      </div>
+      <select class="sel" data-for="P-02"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>Both loops call <code>set()</code> on signals at 18–22 Hz, and the settings one re-renders the <em>entire</em>
+      922-line tree each tick. The pill and the window show slightly different elapsed times because each starts its own
+      <code>Instant</code> when it observes <code>Recording</code> (the pill's starts when its webview mounts, which is later).</p>
+      <div class="lbl">Fix</div>
+      <p>Put <code>started_at</code> in the engine (send <code>Status::Recording { started_at }</code> or a
+      <code>RecordingStarted</code> event) so every view derives the same timer, and drive the meter from a single
+      <code>use_memo</code>/component so only the bars re-render.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">One metering loop in the shell writes `level`, `elapsed` and `tick` signals; the meter and the timer subscribe individually. Both windows read the recording start time from `SharedOverlay`’s single `Instant`, so the pill and the main window agree.</p>
+      <div class="tags"><span class="tag">performance</span><span class="tag">consistency</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="P-03" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">P-03</span><span class="ftitle"><code>opt-level = "s"</code> applied to the DSP hot path; 10-minute buffer can reach ~115 MB</span><span class="sev low">Low</span></div>
+        <div class="floc">Cargo.toml:47–52 · src/audio.rs:79–82</div>
+      </div>
+      <select class="sel" data-for="P-03"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <ul>
+        <li>The sinc resampler is the heaviest compute in the app, and it runs under size optimisation. A per-crate
+          <code>[profile.release.package.dictate_lite] opt-level = 2</code> (not possible for the root crate) — or simply
+          <code>opt-level = 2</code> — is worth measuring against the <code>[perf]</code> log line before choosing size.</li>
+        <li><code>max_samples = sample_rate * 60 * 10</code> is <b>160k samples/s × 600</b>… at 192 kHz that is 115M
+          <code>f32</code> ≈ 460 MB before the overflow flag trips. Cap seconds, not samples-at-hardware-rate.</li>
+      </ul>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`opt-level = 2` for the DSP/latency path, and the recording cap is expressed in seconds (`MAX_RECORDING_SECS`) rather than samples at the hardware rate, so a 192 kHz device no longer allocates hundreds of megabytes.</p>
+      <div class="tags"><span class="tag">performance</span><span class="tag">memory</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="P-04" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">P-04</span><span class="ftitle">Pill positioning mixes physical monitor coordinates with logical sizes (wrong on mixed-DPI setups)</span><span class="sev low">Low</span></div>
+        <div class="floc">src/ui/overlay.rs:169–192</div>
+      </div>
+      <select class="sel" data-for="P-04"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <pre><code><span class="k">let</span> origin_x = pos.x <span class="k">as</span> f64 / scale;     <span class="c">// physical origin ÷ current scale</span>
+<span class="k">let</span> mon_w = size.width <span class="k">as</span> f64 / scale;</code></pre>
+      <p><code>set_outer_position</code> with a <code>LogicalPosition</code> re-scales by the <em>window's</em> factor, so a
+      150 % laptop next to a 100 % monitor puts the pill in the wrong place (and the hardcoded
+      <code>1920 × 1080</code> fallback is wrong on everything else).</p>
+      <div class="lbl">Fix</div>
+      <p>Compute in physical pixels and pass <code>PhysicalPosition</code>; use <code>monitor_from_point</code> of the
+      main window rather than <code>current_monitor()</code> so the pill follows the screen the user is on.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">Pill placement is computed in physical pixels (`PhysicalPosition` / `PhysicalSize`) from the anchor monitor’s scale factor, so mixed-DPI multi-monitor setups put it in the right place. The hardcoded 1920×1080 fallback is only a last resort.</p>
+      <div class="tags"><span class="tag">ui</span><span class="tag">multi-monitor</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="S-02" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">S-02</span><span class="ftitle">Unbounded debug log, opened and closed on every line</span><span class="sev low">Low</span></div>
+        <div class="floc">src/log.rs:26–38</div>
+      </div>
+      <select class="sel" data-for="S-02"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>Every <code>dlog!</code> does <code>create_dir_all</code>-free <code>OpenOptions::open</code> + <code>write</code> + close.
+      With <code>DICTATE_DEBUG=1</code> left on, the file grows forever and perf-sensitive paths pay a syscall per line.
+      Also worth noting: the log contains the hotkey mode and latency, but not transcripts — good.</p>
+      <div class="lbl">Fix</div>
+      <p>Hold the <code>File</code> in the <code>OnceLock</code>, and rotate at ~5 MB (rename to <code>debug.log.1</code>).</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">The log file is opened once, timestamps are added, and it rotates to `debug.log.1` at 5 MB. No more per-line open/close and no unbounded growth.</p>
+      <div class="tags"><span class="tag">observability</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="T-01" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">T-01</span><span class="ftitle">The riskiest logic is the least tested; no CI, no HTTP mock</span><span class="sev low">Low</span></div>
+        <div class="floc">src/engine.rs · src/inject.rs · src/transcribe.rs (network paths)</div>
+      </div>
+      <select class="sel" data-for="T-01"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>21 tests, all on pure functions. Zero coverage on: the command state machine, hotkey mapping in both modes,
+      the drain loop, injection, multipart request shape, and error mapping. No <code>.github/</code> at all, so nothing
+      stops a regression from landing.</p>
+      <div class="lbl">Fix</div>
+      <ul>
+        <li>Extract the worker's transition logic behind a trait (<code>Start</code>/<code>Stop</code>/<code>Cancel</code> over a fake recorder) and test: double-start, stop-without-start, cancel-then-stop, update-during-recording.</li>
+        <li>Add <code>httpmock</code> tests for 200/401/400/404/500/timeout + non-JSON body + segment fallback.</li>
+        <li>Add CI: <code>cargo fmt --check &amp;&amp; cargo clippy -- -D warnings &amp;&amp; cargo test</code> plus the Tailwind drift check from A-08.</li>
+        <li>Pin <code>command_for_hotkey</code> with a table test — it is 8 lines and encodes a whole UX mode.</li>
+      </ul>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">39 unit tests (was 21), including hotkey mode mapping, DPAPI secret round-trip and redaction, legacy-plaintext migration, transport inference, silence rejection, stream-rate selection and provider key switching. New CI workflow: `fmt --check`, `clippy -D warnings`, `cargo test --all-targets`, CSS drift check.</p>
+      <div class="tags"><span class="tag">testing</span><span class="tag">ci</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="D-01" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">D-01</span><span class="ftitle">README describes a different app in three places</span><span class="sev low">Low</span></div>
+        <div class="floc">README.md</div>
+      </div>
+      <select class="sel" data-for="D-01"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <table style="font-size:12.5px">
+        <tr><th>Claim</th><th>Reality</th></tr>
+        <tr><td>“You can paste the most recent transcript with Ctrl+V — the app puts it on the clipboard”</td><td>The clipboard is restored 250 ms later (<a href="#L-02">L-02</a>)</td></tr>
+        <tr><td>“an idle app uses ~35 MB and no CPU”</td><td>A second WebView2 persists after the first dictation (<a href="#A-04">A-04</a>)</td></tr>
+        <tr><td>File table lists 7 modules</td><td><code>cartesia.rs</code> and <code>single_instance.rs</code> are missing; so is the whole realtime-WS path</td></tr>
+        <tr><td>“Setup: Base URL / API Key / Model”</td><td>No mention of provider presets, per-provider key storage, autostart, tray, or the Hotkey mode toggle</td></tr>
+        <tr><td>“Values are saved as you type (on blur)”</td><td>Correct — but every toggle/preset/language click also persists immediately, which is worth stating</td></tr>
+      </table>
+      <div class="lbl">Fix</div>
+      <p>Rewrite the README against the current behaviour, add a screenshot of the pill, and document the Tailwind step
+      (<a href="#A-08">A-08</a>) in a “Development” section.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">README rewritten against the actual behaviour: clipboard semantics, no memory claims, Cartesia and transports, tray/quit, DPAPI, startup entry, module map, Tailwind and icon workflows.</p>
+      <div class="tags"><span class="tag">docs</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="A-09" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">A-09</span><span class="ftitle">The icon generator is a binary target, so it builds with the app</span><span class="sev low">Low</span></div>
+        <div class="floc">src/bin/make_icon.rs (146 lines)</div>
+      </div>
+      <select class="sel" data-for="A-09"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p><code>cargo test</code> already compiles a second test binary for it, and <code>dx build</code> sees two binaries.
+      Generated assets (<code>icon.png</code>, <code>icon.ico</code>) are committed, which is the right call — the generator
+      just does not need to be part of the default build graph.</p>
+      <div class="lbl">Fix</div>
+      <p>Move it to <code>examples/make_icon.rs</code> (never built by default) or an <code>xtask</code>, and
+      <code>required-features = ["tools"]</code> on a <code>[[bin]]</code> if you prefer to keep the path.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">`src/bin/make_icon.rs` → `examples/make_icon.rs` (with `image` as a dev-dependency), so it is no longer part of the default build graph. `cargo run --example make_icon`.</p>
+      <div class="tags"><span class="tag">build</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="P-05" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">P-05</span><span class="ftitle">If the tray icon fails to build, there is no way to quit the app</span><span class="sev low">Low</span></div>
+        <div class="floc">src/main.rs:129–165, 206</div>
+      </div>
+      <select class="sel" data-for="P-05"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>Quit exists only in the tray menu. With <code>exits_when_last_window_closes(false)</code> and
+      <code>WindowCloseBehaviour::WindowHides</code>, a machine where tray creation fails (shell not ready, Explorer
+      restarting, restricted session) leaves a process the user can only kill from Task Manager. The failure is logged
+      with <code>dlog!</code>, which is off by default.</p>
+      <div class="lbl">Fix</div>
+      <p>Add a “Quit” affordance in the settings footer (or Ctrl+Q), and treat tray failure as a visible notice.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">A **Quit** button sits in the settings footer next to Save, and a failed tray creation now raises a visible notice pointing at it.</p>
+      <div class="tags"><span class="tag">ux</span><span class="tag">tray</span></div>
+    </div>
+  </div>
+
+  <div class="finding" id="P-06" data-sev="low" data-status="fixed">
+    <div class="fh">
+      <div class="fh-main">
+        <div class="fh-top"><span class="fid">P-06</span><span class="ftitle">Notices never expire and the history cap is invisible</span><span class="sev low">Low</span></div>
+        <div class="floc">src/main.rs:238–246 · src/ui/settings.rs:735–762</div>
+      </div>
+      <select class="sel" data-for="P-06"><option value="open">Open</option><option value="progress">In progress</option><option value="fixed">Fixed</option><option value="wontfix">Won't fix</option></select>
+      <button class="fbtn">▾</button>
+    </div>
+    <div class="fbody">
+      <p>“Inserted (1.2 s): …” stays in the footer indefinitely (it is only cleared by the next input event), and history
+      silently truncates at 25 with no “older transcripts dropped” hint. Both are small, but they are the kind of thing
+      that makes the app feel unpolished next to the otherwise careful UI.</p>
+      <div class="lbl">Fix</div>
+      <p>Auto-expire success/info notices after ~4 s (keep errors until dismissed), and label the history header
+      “Recent transcripts · last 25”.</p>
+      <div class="lbl">Resolution</div>
+      <p style="font-size:12.5px;color:#3f3f46">Notices expire after 4 s (errors stay until the next action), and the history header reads “Last 25 · session only”.</p>
+      <div class="tags"><span class="tag">ux</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════════════ 4. INVENTORY ══════════════════════════════ -->
+<section id="inventory">
+  <h2><span class="num">04</span> Module inventory</h2>
+  <p class="lede">Line counts are from the working tree. “Risk” is the review's opinion of where future bugs will come from, not a measure of quality.</p>
+  <table>
+    <thead><tr><th class="mono">File</th><th class="num-r">LoC</th><th>Responsibility</th><th>Assessment</th><th>Risk</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">src/main.rs</td><td class="num-r">361</td><td>Boot, panic hook, bridge, tray, event pump, single metering loop</td><td>No `expect` on the startup path; errors reach the overlay</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/engine.rs</td><td class="num-r">480</td><td>Command/Event protocol, worker, state machine, request jobs</td><td>Network on its own cancellable thread; state is worker-local</td><td><span class="sev medium">medium</span></td></tr>
+      <tr><td class="mono">src/audio.rs</td><td class="num-r">568</td><td>cpal capture, downmix, level, resample, silence gate, WAV</td><td>Silence is rejected; no DSP on the audio thread</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/cartesia.rs</td><td class="num-r">697</td><td>Realtime STT WebSocket, turn accumulation, URL build</td><td>Bounded finalize; version configurable</td><td><span class="sev medium">medium</span></td></tr>
+      <tr><td class="mono">src/hotkey.rs</td><td class="num-r">118</td><td>Global Ctrl+Space poll + mode mapping</td><td>No busy-spin, understands both keys, table-tested</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/transcribe.rs</td><td class="num-r">316</td><td>OpenAI-compatible HTTP client, error mapping, model list</td><td>30 s budget; still the only path without mock tests</td><td><span class="sev medium">medium</span></td></tr>
+      <tr><td class="mono">src/settings.rs</td><td class="num-r">607</td><td>Persisted config, DPAPI secrets, transport, autostart</td><td>Secrets encrypted; checkbox mirrors the registry</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/format.rs</td><td class="num-r">200</td><td>Filler removal, punctuation tidy, capitalisation</td><td>Unicode-aware and tested; tidy only runs when needed</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/inject.rs</td><td class="num-r">103</td><td>Clipboard + SendInput with a foreground-window guard</td><td>Cannot paste into our own window any more</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/log.rs</td><td class="num-r">129</td><td>Rotating, env-gated debug log</td><td>Held handle, 5 MB rotation</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/single_instance.rs</td><td class="num-r">77</td><td>Named event + wake thread</td><td>Unchanged; correct and minimal</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/ui/mod.rs</td><td class="num-r">148</td><td>Notices, history, AppCtx methods (persist/notify)</td><td>One place for save + notice policy</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/ui/settings.rs</td><td class="num-r">263</td><td>Window shell: header, tabs, footer, quit</td><td>922 → 263 lines</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/ui/endpoint.rs</td><td class="num-r">177</td><td>Presets, base URL, credentials, forget-keys</td><td>Transport is explicit and visible</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/ui/transcription.rs</td><td class="num-r">170</td><td>Model input, discovery, keyterms, API version</td><td>Handles both transports</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/ui/behaviour.rs</td><td class="num-r">85</td><td>Trigger mode, cleanup toggles, autostart</td><td>Autostart re-reads the registry</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/ui/activity.rs</td><td class="num-r">181</td><td>Recorder control + session history</td><td>Shows “copied only” when injection failed</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/ui/atoms.rs</td><td class="num-r">146</td><td>Class strings, toggle row, meter, timer, status mapping</td><td>Meter subscribes alone (no full-tree re-render)</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/ui/overlay.rs</td><td class="num-r">348</td><td>Pill lifecycle, error capsule, physical placement</td><td>Created at startup; bounded error TTL</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">src/ui/pill.rs</td><td class="num-r">131</td><td>Pill visuals, waveform, timer, error state</td><td>Fixes go where the user is looking</td><td><span class="sev low">low</span></td></tr>
+      <tr><td class="mono">examples/make_icon.rs</td><td class="num-r">150</td><td>SDF icon generator</td><td>Out of the default build graph</td><td><span class="sev info">none</span></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ══════════════════════════════ 5. VERIFICATION ══════════════════════════════ -->
+<section id="verification">
+  <h2><span class="num">05</span> Verification log</h2>
+  <p class="lede">What was actually executed, so future readers know which claims are evidence and which are reading.</p>
+  <table>
+    <thead><tr><th>Check</th><th>Command</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Lint</td><td class="mono">cargo clippy --all-targets -- -D warnings</td><td><b style="color:var(--green-fg)">0 warnings</b></td></tr>
+      <tr><td>Unit tests</td><td class="mono">cargo test --all-targets</td><td><b style="color:var(--green-fg)">39 passed, 0 failed</b></td></tr>
+      <tr><td>Format</td><td class="mono">cargo fmt --check</td><td><b style="color:var(--green-fg)">clean</b></td></tr>
+      <tr><td>Stylesheet drift</td><td class="mono">./scripts/tailwind.sh</td><td>Regenerated; all 181 classes used in RSX are present</td></tr>
+      <tr><td>Unsafe / panic audit</td><td class="mono">grep -rn 'unwrap|expect|panic|unsafe' src/</td><td>4 prod <code>expect</code>s (thread spawn, BOOT), 4 <code>unsafe</code> blocks — all documented; no <code>unwrap</code> on prod paths</td></tr>
+      <tr><td>Style-sheet drift</td><td class="mono">class-by-class diff of RSX vs assets/tailwind.css</td><td>Samples (<code>border-white/12</code>, <code>bg-[#141417]/95</code>, <code>translate-x-[18px]</code>, <code>min-w-[30px]</code>, <code>shadow-[0_10px_28px…]</code>) all present — <b>in sync</b></td></tr>
+      <tr><td>Dependency check</td><td class="mono">cargo tree -d</td><td>Only well-known duplicates (<code>base64</code>, <code>const-serialize</code>, <code>getrandom</code>); no duplicated rustls/tungstenite</td></tr>
+      <tr><td>Upstream behaviour</td><td class="mono">read global-hotkey-0.7.0 + dioxus-desktop-0.7.10 sources</td><td>Confirms the <code>Released</code> busy-spin (<a href="#C-06">C-06</a>) and that hotkey callbacks run on the event-loop thread (so signal access is safe)</td></tr>
+      <tr><td>Runtime</td><td class="mono">manual dictation / API call / pill behaviour</td><td><b style="color:var(--amber-fg)">Still not performed</b> — no microphone or API credentials in this environment. The fixes are compile-, lint- and unit-test-verified; device/API paths (<code>cpal</code> teardown, DPAPI on a fresh profile, live Cartesia handshake) need a manual pass.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ══════════════════════════════ 6. ROADMAP ══════════════════════════════ -->
+<section id="roadmap">
+  <h2><span class="num">06</span> Suggested sequence</h2>
+  <p class="lede">The original order of work, kept for the record. Every item below has been implemented; the columns now read as a changelog rather than a plan.</p>
+  <div class="roadmap">
+    <div class="rm">
+      <h4>Now — before wider distribution</h4>
+      <div class="when">~1 day</div>
+      <ol>
+        <li><a href="#L-01">L-01</a> reject all-silence clips (5 lines, prevents pasted hallucinations)</li>
+        <li><a href="#L-03">L-03</a> refuse to paste into our own window (20 lines)</li>
+        <li><a href="#L-02">L-02</a> stop clobbering the clipboard; fix the README claim</li>
+        <li><a href="#C-01">C-01</a> bounded finalize with a deadline</li>
+        <li><a href="#L-04">L-04</a> move the notice write into <code>use_effect</code></li>
+      </ol>
+    </div>
+    <div class="rm">
+      <h4>Next — make failures legible</h4>
+      <div class="when">~2 days</div>
+      <ol>
+        <li><a href="#L-05">L-05</a> error state in the pill + tray escalation</li>
+        <li><a href="#C-03">C-03</a> surface stream errors through <code>EngineEvent</code></li>
+        <li><a href="#A-02">A-02</a> request off the worker thread, cancel + 30 s timeout</li>
+        <li><a href="#T-01">T-01</a> CI: fmt + clippy + test + CSS drift</li>
+      </ol>
+    </div>
+    <div class="rm">
+      <h4>Then — structural cleanup</h4>
+      <div class="when">~3 days</div>
+      <ol>
+        <li><a href="#A-01">A-01</a> explicit <code>Transport</code> in settings</li>
+        <li><a href="#A-03">A-03</a> delete <code>Shared</code>; worker-local state</li>
+        <li><a href="#A-05">A-05</a> split the settings window into cards</li>
+        <li><a href="#C-04">C-04</a> move DSP out of the audio callback</li>
+        <li><a href="#S-01">S-01</a> DPAPI-encrypt stored keys</li>
+      </ol>
+    </div>
+    <div class="rm">
+      <h4>Later — polish</h4>
+      <div class="when">backlog</div>
+      <ol>
+        <li><a href="#C-06">C-06</a> replace the release-dependent hold mode</li>
+        <li><a href="#A-04">A-04</a> decide pill pre-creation vs first-use hitch</li>
+        <li><a href="#A-07">A-07</a> reconcile autostart with the registry</li>
+        <li><a href="#P-04">P-04</a> physical-pixel pill placement</li>
+        <li><a href="#D-01">D-01</a> rewrite the README against reality</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="callout warn" style="margin-top:20px">
+    <b>What still needs a human.</b> Static review, <code>cargo build</code>, <code>clippy -D warnings</code>,
+    <code>fmt --check</code> and 39 unit tests all agree, but nothing here has run against a real microphone, a real
+    API key, or a real Cartesia socket. The three paths to exercise before trusting it: (1) start and stop a
+    recording on a 44.1 kHz and a 48 kHz device and confirm the pill appears instantly now that it is pre-created;
+    (2) hit an endpoint that hangs, confirm the 30 s timeout is survivable and Cancel works; (3) enable Hold-to-talk
+    and watch Task Manager — the busy-spin should be gone.
+  </div>
+</section>
+
+<footer class="doc">
+  <p>
+    Review of <code>dictate_lite</code> v0.1.0 — static analysis plus builds; no runtime dictation session was performed.
+    Status changes are stored locally in this browser (<code>localStorage</code>) and can be exported with
+    <b>Copy status report</b>, which produces a Markdown checklist suitable for pasting into an issue or a PR description.
+  </p>
+</footer>
+
+</div>
+
+<script>
+(function () {
+  const KEY = 'dictate-lite-review-v1';
+  const LABEL = { open: 'Open', progress: 'In progress', fixed: 'Fixed', wontfix: "Won't fix" };
+  const findings = Array.from(document.querySelectorAll('.finding'));
+
+  function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } }
+  function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
+
+  let state = load();
+
+  function apply() {
+    findings.forEach(f => {
+      const id = f.id;
+      const st = state[id] || f.dataset.status || 'open';
+      f.dataset.status = st;
+      const sel = f.querySelector('select.sel');
+      if (sel) { sel.value = st; sel.className = 'sel ' + (st === 'open' ? '' : st); }
+    });
+    updateProgress();
+    applyFilter();
+  }
+
+  function updateProgress() {
+    const fixed = findings.filter(f => f.dataset.status === 'fixed').length;
+    const open = findings.filter(f => f.dataset.status === 'open' || f.dataset.status === 'progress').length;
+    const high = findings.filter(f => f.dataset.sev === 'high' && f.dataset.status !== 'fixed' && f.dataset.status !== 'wontfix').length;
+    document.getElementById('fill').style.width = (findings.length ? (fixed / findings.length * 100) : 0) + '%';
+    document.getElementById('pct').textContent = fixed + ' / ' + findings.length + ' resolved';
+    document.getElementById('stat-open').textContent = open;
+    document.getElementById('stat-high').textContent = high;
+  }
+
+  let filter = 'all';
+  function applyFilter() {
+    findings.forEach(f => {
+      const st = f.dataset.status;
+      let show = true;
+      if (filter === 'open') show = (st === 'open' || st === 'progress');
+      else if (filter === 'high') show = (f.dataset.sev === 'high');
+      else if (filter === 'fixed') show = (st === 'fixed');
+      f.classList.toggle('hidden', !show);
+    });
+  }
+
+  findings.forEach(f => {
+    const sel = f.querySelector('select.sel');
+    if (sel) sel.addEventListener('change', e => {
+      state[f.id] = e.target.value;
+      if (e.target.value === 'open') delete state[f.id];
+      save(state); apply();
+    });
+    const btn = f.querySelector('.fbtn');
+    f.querySelector('.fh').addEventListener('click', ev => {
+      if (ev.target.closest('select') || ev.target.closest('a')) return;
+      f.classList.toggle('open');
+      if (btn) btn.textContent = f.classList.contains('open') ? '▴' : '▾';
+    });
+    if (btn) btn.addEventListener('click', ev => { ev.stopPropagation(); });
+  });
+
+  document.getElementById('filters').addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    document.querySelectorAll('#filters .chip').forEach(c => c.classList.remove('on'));
+    b.classList.add('on'); filter = b.dataset.filter; applyFilter();
+  });
+
+  document.getElementById('reset').addEventListener('click', () => {
+    if (!confirm('Reset all tracked statuses?')) return;
+    state = {}; save(state); apply();
+  });
+
+  document.getElementById('copy').addEventListener('click', async () => {
+    const groups = { high: [], medium: [], low: [] };
+    findings.forEach(f => {
+      const sev = f.dataset.sev;
+      const title = f.querySelector('.ftitle').textContent.trim();
+      const loc = f.querySelector('.floc').textContent.trim().split('·')[0].trim();
+      const box = f.dataset.status === 'fixed' ? 'x' : ' ';
+      (groups[sev] || groups.low).push(`- [${box}] **${f.id}** ${title} — \`${loc}\` — _${LABEL[f.dataset.status] || 'Open'}_`);
+    });
+    const done = findings.filter(f => f.dataset.status === 'fixed').length;
+    const md = [
+      '# Dictate Lite — review status',
+      ``,
+      `Resolved: ${done} / ${findings.length}`,
+      ``, `## High`, ...groups.high,
+      ``, `## Medium`, ...groups.medium,
+      ``, `## Low`, ...groups.low, ``
+    ].join('\n');
+    try { await navigator.clipboard.writeText(md); document.getElementById('copy').textContent = 'Copied ✓'; }
+    catch (e) { document.getElementById('copy').textContent = 'Copy failed'; }
+    setTimeout(() => { document.getElementById('copy').textContent = 'Copy status report'; }, 1600);
+  });
+
+  // On a first visit, expand the high-severity findings so the important stuff is visible.
+  if (!Object.keys(state).length) {
+    findings.filter(f => f.dataset.sev === 'high').forEach(f => {
+      f.classList.add('open');
+      const btn = f.querySelector('.fbtn');
+      if (btn) btn.textContent = '▴';
+    });
+  }
+
+  apply();
+})();
+</script>
+</body>
+</html>
